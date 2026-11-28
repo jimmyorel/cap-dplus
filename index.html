@@ -104,7 +104,7 @@ a{color:var(--down)}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const LS={get(k,d){try{const v=localStorage.getItem("capdplus."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("capdplus."+k,JSON.stringify(v))}catch(e){}}};
-const ORS="https://api.openrouteservice.org";
+const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.org/pelias/v1";
 
 /* ---------- séances ---------- */
 const TYPES={
@@ -142,7 +142,7 @@ $("btnHome").onclick=()=>{const h=LS.get("home",null);if(h)setStart(h.lat,h.lon,
 $("btnSaveHome").onclick=()=>{if(!start)return;LS.set("home",{lat:start.lat,lon:start.lon,label:"maison"});setStart(start.lat,start.lon,"maison");};
 let gt;$("addr").addEventListener("input",()=>{clearTimeout(gt);const q=$("addr").value.trim();if(q.length<3){$("sugg").hidden=true;return;}gt=setTimeout(()=>geocode(q),400);});
 async function geocode(q){const key=LS.get("key","");if(!key){askKey();return;}
-  try{const r=await fetch(`${ORS}/geocode/autocomplete?api_key=${encodeURIComponent(key)}&text=${encodeURIComponent(q)}&size=5&focus.point.lon=${start?start.lon:3.09}&focus.point.lat=${start?start.lat:50.6}`);
+  try{const r=await fetch(`${PELIAS}/autocomplete?api_key=${encodeURIComponent(key)}&text=${encodeURIComponent(q)}&size=5&focus.point.lon=${start?start.lon:3.09}&focus.point.lat=${start?start.lat:50.6}`);
     const j=await r.json().catch(()=>({}));if(!r.ok){$("startTxt").textContent="Recherche d'adresse refusée ("+r.status+") : "+((j.error&&(j.error.message||j.error))||"vérifie ta clé dans Réglages");return;}
     const fs=(j.features||[]);if(!fs.length)$("startTxt").textContent="Aucune adresse trouvée pour « "+q+" ».";$("sugg").hidden=!fs.length;
     $("sugg").innerHTML=fs.map((f,i)=>`<button data-i="${i}">${esc(f.properties.label)}</button>`).join("");
@@ -153,7 +153,7 @@ async function geocode(q){const key=LS.get("key","");if(!key){askKey();return;}
 function askKey(){$("keyIn").value=LS.get("key","");$("vamIn").value=LS.get("vam",600);$("dlg").showModal();}
 $("btnSettings").onclick=askKey;
 $("keyTest").onclick=async()=>{const k=$("keyIn").value.trim();$("keyRes").textContent="Test en cours…";
-  try{const r=await fetch(`${ORS}/geocode/search?api_key=${encodeURIComponent(k)}&text=Ronchin&size=1`);const j=await r.json().catch(()=>({}));
+  try{const r=await fetch(`${PELIAS}/search?api_key=${encodeURIComponent(k)}&text=Ronchin&size=1`);const j=await r.json().catch(()=>({}));
     $("keyRes").textContent=r.ok?"✓ La clé fonctionne.":"✗ Refusée ("+r.status+") : "+((j.error&&(j.error.message||j.error))||j.message||"clé invalide");}
   catch(e){$("keyRes").textContent="✗ Impossible de joindre openrouteservice (réseau ou bloqueur de contenu ?)";}};$("dlgCancel").onclick=()=>$("dlg").close();
 $("dlgSave").onclick=()=>{LS.set("key",$("keyIn").value.trim());const v=parseInt($("vamIn").value,10);if(v>100)LS.set("vam",v);$("dlg").close();status("Réglages enregistrés.");};
