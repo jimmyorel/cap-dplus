@@ -108,7 +108,7 @@ const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.o
 
 /* ---------- séances ---------- */
 const TYPES={
-  sl:{n:"Sortie longue D+",mode:"loop",p:{km:20,dp:300},note:"Boucles qui cherchent le plus de D+ possible autour de la distance voulue. Les plus proches de ton D+ visé arrivent en premier."},
+  sl:{n:"Sortie longue D+",mode:"loop",p:{km:16,dp:300},note:"L'app repère les meilleures côtes autour du départ, t'y emmène et te les fait répéter jusqu'à atteindre ton D+. Trois versions : 1, 2 ou 3 côtes différentes. Les côtes sont numérotées sur la carte."},
   ef:{n:"Footing",mode:"loop",p:{km:8},note:"Boucles de la distance voulue, en privilégiant les chemins."},
   cc:{n:"Côtes courtes",mode:"climb",p:{reps:10,rad:1.5},sort:"grade",minLen:50,maxLen:250,note:"Les montées les plus raides de 50 à 250 m autour de toi, pour des côtes de 20 à 45 s."},
   cl:{n:"Côtes longues",mode:"climb",p:{reps:6,rad:2},sort:"gain",minLen:150,maxLen:2500,note:"Les montées les plus longues en D+ : pour des répétitions de 2 à 6 min."},
@@ -207,9 +207,38 @@ async function loops(){
 }
 function gainOf(cs){let g=0,ref=cs[0]?.[2]??0;for(const c of cs){const z=c[2];if(z==null)continue;if(z>ref+2){g+=z-ref;ref=z;}else if(z<ref-2)ref=z;}return Math.round(g);}
 
+/* ---------- sortie longue construite autour des côtes ---------- */
+async function leg(a,b){const key=LS.get("key","");
+  const r=await fetch(`${ORS}/v2/directions/foot-hiking/geojson`,{method:"POST",headers:{"Authorization":key,"Content-Type":"application/json"},body:JSON.stringify({coordinates:[a,b],elevation:true,instructions:false})});
+  const j=await r.json();if(!r.ok)throw new Error((j.error&&(j.error.message||j.error))||("Erreur "+r.status));return j.features[0].geometry.coordinates;}
+const kmOf=cs=>{let t=0;for(let i=1;i<cs.length;i++)t+=dist(cs[i-1],cs[i]);return t/1000;};
+async function dplusRoutes(){
+  const key=LS.get("key","");if(!key){askKey();return [];}
+  const km=params.km||15,tgt=params.dp||300,rad=Math.min(3,Math.max(1,km/5));
+  status(`Recherche des côtes à moins de ${rad.toFixed(1).replace(".",",")} km…`);
+  const cl=(await climbs({sort:"gain",minLen:80,maxLen:2500},Math.round(rad*1000))).filter(c=>c.gain>=8);
+  if(!cl.length){status("Aucune côte trouvée autour : boucles classiques à la place.");return loops();}
+  const S=[start.lon,start.lat],out=[];
+  for(const n of [1,2,3]){if(cl.length<n)break;
+    let pick=cl.slice(0,n),order=[],pos=S;
+    while(pick.length){pick.sort((a,b)=>dist(pos,a.coords[0])-dist(pos,b.coords[0]));const c=pick.shift();order.push(c);pos=c.coords[0];}
+    const tot=order.reduce((a,c)=>a+c.gain,0);
+    order.forEach(c=>{c.reps=Math.max(1,Math.round(tgt*(c.gain/tot)/c.gain));});
+    try{status(`Itinéraire ${out.length+1} : calcul des liaisons…`);
+      let coords=[],pts=[S,...order.map(c=>c.coords[0].slice(0,2)),S];
+      for(let i=0;i<pts.length-1;i++){coords=coords.concat(await leg(pts[i],pts[i+1]));
+        const c=order[i];if(c){const up=c.coords,down=[...c.coords].reverse();for(let k=0;k<c.reps;k++)coords=coords.concat(up,down);}}
+      out.push({kind:"loop",coords,climbs:order.map(c=>({gain:c.gain,len:c.len,reps:c.reps,at:c.coords[0]})),km:0,dp:0});
+    }catch(e){LASTERR="Itinéraire refusé : "+e.message;status(LASTERR);}}
+  // altitudes IGN sur les liaisons, puis D+ et distance réels
+  for(const r of out){const z=await elevations(r.coords.map(c=>[c[0],c[1]]));r.coords=r.coords.map((c,i)=>[c[0],c[1],z[i]??c[2]]);
+    r.km=kmOf(r.coords);r.dp=gainOf(r.coords);}
+  out.sort((a,b)=>(Math.abs(a.dp-tgt)/tgt+Math.abs(a.km-km)/km)-(Math.abs(b.dp-tgt)/tgt+Math.abs(b.km-km)/km));
+  return out;
+}
+
 /* ---------- montées (OpenStreetMap + IGN) ---------- */
-async function climbs(){
-  const T=TYPES[type],r=Math.round((params.rad||1.5)*1000);
+async function climbs(T=TYPES[type],r=Math.round((params.rad||1.5)*1000)){
   status("Chemins OpenStreetMap…");
   const q=`[out:json][timeout:40];way["highway"~"^(path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary)$"]["access"!~"private|no"](around:${r},${start.lat},${start.lon});out geom;`;
   let j;try{j=await(await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)})).json();}catch(e){status("OpenStreetMap ne répond pas, réessaie dans un instant.");return [];}
@@ -261,12 +290,13 @@ function render(){
   $("resCard").hidden=!RES.length;$("btnGpx").disabled=sel<0;
   $("resTitle").textContent=RES.length?(RES[0].kind==="loop"?"Boucles proposées":"Montées trouvées"):"Résultats";
   $("results").innerHTML=RES.map((r,i)=>r.kind==="loop"
-    ?`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>${r.km.toFixed(1).replace(".",",")} km · ${r.dp} m D+</b><div class="k">Boucle ${i+1}</div></div><span class="tag">boucle</span>${spark(r.coords)}</div>`
+    ?`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>${r.km.toFixed(1).replace(".",",")} km · ${r.dp} m D+</b><div class="k">${r.climbs?esc(r.climbs.map((c,k)=>`côte ${k+1} (+${c.gain} m) × ${c.reps}`).join(" · ")):"Boucle "+(i+1)}</div></div><span class="tag">${r.climbs?"côtes":"boucle"}</span>${spark(r.coords)}</div>`
     :`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>+${r.gain} m sur ${r.len} m · ${(r.grade*100).toFixed(0)} %</b><div class="k">${esc(repsFor(r).txt)}</div></div>${r.steps?`<span class="tag st">escaliers</span>`:`<span class="tag">montée</span>`}${spark(r.coords)}</div>`).join("")
     ||"";
   layer.clearLayers();
   RES.forEach((r,i)=>{const ll=r.coords.map(c=>[c[1],c[0]]);const pl=L.polyline(ll,{color:i===sel?"#ff5a1f":"#2f86b8",weight:i===sel?6:3,opacity:i===sel?1:.55}).addTo(layer);
     pl.on("click",()=>{sel=i;render();});
+    if(r.climbs&&i===sel)r.climbs.forEach((c,k)=>L.circleMarker([c.at[1],c.at[0]],{radius:6,color:"#ff5a1f",fillOpacity:1}).addTo(layer).bindTooltip("côte "+(k+1)+" ×"+c.reps,{permanent:true,direction:"top",offset:[0,-4]}));
     if(r.kind==="climb")L.circleMarker(ll[0],{radius:5,color:"#2f86b8",fillOpacity:1}).addTo(layer).bindTooltip(String(i+1),{permanent:true,direction:"top",offset:[0,-4]});});
   if(sel>=0){const b=L.polyline(RES[sel].coords.map(c=>[c[1],c[0]])).getBounds();map.fitBounds(b,{padding:[30,30],maxZoom:17});}
 }
@@ -274,7 +304,7 @@ $("results").addEventListener("click",e=>{const x=e.target.closest("[data-i]");i
 
 let LASTERR="";
 $("btnGo").onclick=async()=>{if(!start)return;LASTERR="";$("btnGo").disabled=true;RES=[];sel=-1;render();
-  try{RES=TYPES[type].mode==="loop"?await loops():await climbs();sel=RES.length?0:-1;
+  try{RES=type==="sl"?await dplusRoutes():TYPES[type].mode==="loop"?await loops():await climbs();sel=RES.length?0:-1;
     if(RES.length)status(`${RES.length} résultat${RES.length>1?"s":""}. Touche-en un pour le voir sur la carte.`);
     else if(!LASTERR)status(TYPES[type].mode==="loop"?"Aucune boucle trouvée : change la distance ou le départ.":"Rien de convaincant ici : augmente le rayon de recherche ou change de départ.");}
   catch(e){status("Erreur : "+e.message);}
