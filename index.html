@@ -65,14 +65,14 @@ a{color:var(--down)}
 <div class="mapwrap">
   <div id="map" role="region" aria-label="Carte"></div>
   <div class="pick" id="pickTxt" hidden></div>
-  <div class="over"><button id="btnScan">Chercher le D+ ici</button></div>
+  <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btnClear" hidden>✕ Effacer la sélection</button></div>
 </div>
 <main>
   <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span></div>
   <div class="status" id="status" role="status">Déplace la carte sur une zone, puis « Chercher le D+ ici ». Touche ensuite une côte.</div>
 
   <section class="card" id="spotCard" hidden>
-    <div class="row" style="justify-content:space-between"><h2 id="spotTitle">Côte</h2><button class="ghost" id="btnFav">☆ Favori</button></div>
+    <div class="row" style="justify-content:space-between"><h2 id="spotTitle">Côte</h2><div class="row"><button class="ghost" id="btnFav">☆ Favori</button><button class="ghost" id="btnClose" aria-label="Fermer la fiche">✕</button></div></div>
     <div class="kpis"><div class="kpi"><b id="kGain">–</b><span>D+ par montée</span></div><div class="kpi"><b id="kLen">–</b><span>longueur</span></div><div class="kpi"><b id="kGrade">–</b><span>pente moyenne</span></div></div>
     <div id="spotProf"></div>
     <div class="grid">
@@ -277,7 +277,7 @@ function prof(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)ret
 function selectSpot(c){SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
-  showSpot();$("spotCard").hidden=false;setTimeout(()=>$("spotCard").scrollIntoView({behavior:"smooth",block:"start"}),50);}
+  showSpot();$("spotCard").hidden=false;$("btnClear").hidden=false;setTimeout(()=>$("spotCard").scrollIntoView({behavior:"smooth",block:"start"}),50);}
 function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.steps?"Escaliers":"Côte");$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
   $("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
   $("tgtDp").value=LS.get("tgt",300);$("maxKm").value=LS.get("maxkm","");}
@@ -317,6 +317,8 @@ async function buildRoute(withReps){
     status(withReps?`${reps} montées-descentes de la côte. Durée estimée : ${fmtMin(dur)}.`+(ROUTE.dp<(+$("tgtDp").value||0)*0.9?" Distance max atteinte avant le D+ visé.":""):"Itinéraire jusqu'à la côte, montée comprise.","spotStatus");
   }catch(e){status(e.message||"Erreur","spotStatus",true);}
   $("btnSession").disabled=$("btnGoTo").disabled=false;}
+function clearSel(){SEL=null;ROUTE=null;routeLayer.clearLayers();$("spotCard").hidden=true;$("routeBox").hidden=true;$("btnClear").hidden=true;window.scrollTo({top:0,behavior:"smooth"});}
+$("btnClear").onclick=clearSel;$("btnClose").onclick=clearSel;
 $("btnSession").onclick=()=>buildRoute(true);$("btnGoTo").onclick=()=>buildRoute(false);
 
 /* ---------- GPX ---------- */
