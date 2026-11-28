@@ -21,7 +21,8 @@ body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-
 h1,h2,.big{font-family:"Barlow Condensed",sans-serif;font-weight:700;line-height:1.05;margin:0}
 header{background:var(--night);color:var(--snow);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 header h1{font-size:26px}
-header button{background:transparent;border:1px solid #ffffff40;color:var(--snow)}
+header button,header button.ghost{background:transparent;border:1px solid #ffffff60;color:var(--snow)}
+#btnHome[aria-pressed=true]{background:var(--up);color:#fff;border-color:var(--up)}
 #map{height:42vh;min-height:260px;background:#cfd8dc}
 main{padding:14px 16px 40px;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
@@ -62,12 +63,13 @@ a{color:var(--down)}
     <h2>Départ</h2>
     <div class="row">
       <button id="btnGps">Ma position</button>
-      <button id="btnHome" class="ghost">Maison</button>
+      <button id="btnHome" class="ghost" aria-pressed="false">Maison</button>
       <span class="note">ou touche la carte</span>
     </div>
     <label>Adresse<input id="addr" placeholder="ex. Mont Noir, Saint-Jans-Cappel" autocomplete="off"></label>
     <div id="sugg" class="sugg" hidden></div>
     <div class="status" id="startTxt">Aucun départ choisi.</div>
+    <button id="btnSaveHome" class="ghost" hidden>Enregistrer ce départ comme maison</button>
   </section>
 
   <section class="card">
@@ -128,13 +130,15 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribu
 let start=LS.get("start",null),startMk=null,layer=L.layerGroup().addTo(map);
 function setStart(lat,lon,label){start={lat,lon,label:label||`${lat.toFixed(4)}, ${lon.toFixed(4)}`};LS.set("start",start);
   if(startMk)startMk.remove();startMk=L.circleMarker([lat,lon],{radius:9,color:"#fff",weight:3,fillColor:"#ff5a1f",fillOpacity:1}).addTo(map);
-  map.setView([lat,lon],Math.max(map.getZoom(),14));$("startTxt").textContent="Départ : "+start.label;$("btnGo").disabled=false;}
+  map.setView([lat,lon],Math.max(map.getZoom(),14));$("startTxt").textContent="Départ : "+start.label;$("btnGo").disabled=false;
+  const h=LS.get("home",null),isH=!!h&&Math.abs(h.lat-lat)<1e-5&&Math.abs(h.lon-lon)<1e-5;
+  $("btnHome").setAttribute("aria-pressed",String(isH));$("btnSaveHome").hidden=isH;}
 if(start)setStart(start.lat,start.lon,start.label);
 map.on("click",e=>setStart(e.latlng.lat,e.latlng.lng));
 $("btnGps").onclick=()=>{if(!navigator.geolocation){status("Géolocalisation indisponible");return;}$("startTxt").textContent="Recherche de ta position…";
   navigator.geolocation.getCurrentPosition(p=>setStart(p.coords.latitude,p.coords.longitude,"ma position"),()=>{$("startTxt").textContent="Position refusée ou introuvable.";},{enableHighAccuracy:true,timeout:15000});};
-$("btnHome").onclick=()=>{const h=LS.get("home",null);if(h){setStart(h.lat,h.lon,"maison");}else if(start){LS.set("home",start);$("btnHome").textContent="Maison ✓";status("Départ actuel enregistré comme maison.");}else status("Choisis d'abord un départ, puis touche « Maison » pour l'enregistrer.");};
-$("btnHome").addEventListener("contextmenu",e=>{e.preventDefault();if(start){LS.set("home",start);status("Maison mise à jour.");}});
+$("btnHome").onclick=()=>{const h=LS.get("home",null);if(h)setStart(h.lat,h.lon,"maison");else{$("startTxt").textContent="Pas encore de maison : cherche ton adresse ci-dessous, puis touche « Enregistrer ce départ comme maison ».";$("addr").focus();}};
+$("btnSaveHome").onclick=()=>{if(!start)return;LS.set("home",{lat:start.lat,lon:start.lon,label:"maison"});setStart(start.lat,start.lon,"maison");};
 let gt;$("addr").addEventListener("input",()=>{clearTimeout(gt);const q=$("addr").value.trim();if(q.length<3){$("sugg").hidden=true;return;}gt=setTimeout(()=>geocode(q),400);});
 async function geocode(q){const key=LS.get("key","");if(!key){askKey();return;}
   try{const r=await fetch(`${ORS}/geocode/autocomplete?api_key=${encodeURIComponent(key)}&text=${encodeURIComponent(q)}&size=5&focus.point.lon=${start?start.lon:3.09}&focus.point.lat=${start?start.lat:50.6}`);
@@ -156,16 +160,18 @@ function dist(a,b){const d=Math.sin((b[1]-a[1])*rad/2)**2+Math.cos(a[1]*rad)*Mat
 const fmtMin=m=>m>=60?`${Math.floor(m/60)}h${String(Math.round(m%60)).padStart(2,"0")}`:`${Math.round(m)} min`;
 
 async function elevations(pts){ // pts [[lon,lat]] -> z[]
-  const out=new Array(pts.length).fill(null);let done=0;
-  const one=async i=>{const ch=pts.slice(i,i+200);
+  const out=new Array(pts.length).fill(null);let done=0,ign=true;
+  const ignBatch=async i=>{const ch=pts.slice(i,i+200);
     try{const u=`https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?lon=${ch.map(p=>p[0].toFixed(6)).join("|")}&lat=${ch.map(p=>p[1].toFixed(6)).join("|")}&resource=ign_rge_alti_wld&zonly=true`;
-      const j=await(await fetch(u)).json();(j.elevations||[]).forEach((z,k)=>{const v=typeof z==="object"?z.z:z;if(v>-1000)out[i+k]=v;});}catch(e){}
-    done+=ch.length;status(`Altitudes : ${done} / ${pts.length}`);};
+      const r=await fetch(u);if(!r.ok)throw 0;const j=await r.json();(j.elevations||[]).forEach((z,k)=>{const v=typeof z==="object"?z.z:z;if(v>-1000)out[i+k]=v;});}catch(e){if(i===0)ign=false;}
+    done+=ch.length;status(`Altitudes : ${Math.min(done,pts.length)} / ${pts.length}`);};
   const starts=[];for(let i=0;i<pts.length;i+=200)starts.push(i);
-  for(let k=0;k<starts.length;k+=4)await Promise.all(starts.slice(k,k+4).map(one));
-  const miss=out.map((z,i)=>z==null?i:-1).filter(i=>i>=0);
-  for(let i=0;i<miss.length;i+=100){const ids=miss.slice(i,i+100);
-    try{const j=await(await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${ids.map(k=>pts[k][1].toFixed(5)).join(",")}&longitude=${ids.map(k=>pts[k][0].toFixed(5)).join(",")}`)).json();(j.elevation||[]).forEach((z,k)=>{out[ids[k]]=z;});}catch(e){}}
+  await ignBatch(0); // test : si l'IGN ne répond pas, on passe directement au plan B
+  if(ign)for(let k=1;k<starts.length;k+=6)await Promise.all(starts.slice(k,k+6).map(ignBatch));
+  const miss=out.map((z,i)=>z==null?i:-1).filter(i=>i>=0),mb=[];for(let i=0;i<miss.length;i+=100)mb.push(miss.slice(i,i+100));done=0;
+  const omBatch=async ids=>{try{const j=await(await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${ids.map(k=>pts[k][1].toFixed(5)).join(",")}&longitude=${ids.map(k=>pts[k][0].toFixed(5)).join(",")}`)).json();(j.elevation||[]).forEach((z,k)=>{out[ids[k]]=z;});}catch(e){}
+    done+=ids.length;status(`Altitudes (plan B) : ${done} / ${miss.length}`);};
+  for(let k=0;k<mb.length;k+=6)await Promise.all(mb.slice(k,k+6).map(omBatch));
   return out;
 }
 
@@ -180,8 +186,8 @@ async function loops(){
       const j=await r.json();if(!r.ok)throw new Error((j.error&&(j.error.message||j.error))||("Erreur "+r.status));
       const f=j.features[0];return {seed,coords:f.geometry.coordinates,km:f.properties.summary.distance/1000,dp:f.properties.ascent||0,dn:f.properties.descent||0};});
     const got=await Promise.allSettled(batch);
-    got.forEach(g=>{if(g.status==="fulfilled")res.push(g.value);else status("Itinéraire : "+g.reason.message);});
-    status(`Boucles calculées : ${res.length}`);
+    got.forEach(g=>{if(g.status==="fulfilled")res.push(g.value);else{LASTERR="Itinéraire refusé par openrouteservice : "+g.reason.message;status(LASTERR);}});
+    if(res.length)status(`Boucles calculées : ${res.length}`);
   }
   // recalcule le D+ avec l'altitude IGN (plus précise en ville)
   const all=[];res.forEach(r=>r.coords.forEach(c=>all.push([c[0],c[1]])));
@@ -197,11 +203,17 @@ async function climbs(){
   status("Chemins OpenStreetMap…");
   const q=`[out:json][timeout:40];way["highway"~"^(path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary)$"]["access"!~"private|no"](around:${r},${start.lat},${start.lon});out geom;`;
   let j;try{j=await(await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)})).json();}catch(e){status("OpenStreetMap ne répond pas, réessaie dans un instant.");return [];}
+  // graphe simplifié : on ne garde que les carrefours, les extrémités et un point tous les 30 m
+  const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes),use=new Map();
+  ways.forEach(w=>w.nodes.forEach((id,i)=>use.set(id,(use.get(id)||0)+(i===0||i===w.nodes.length-1?2:1))));
   const nodes=new Map(),edges=[];
-  for(const w of j.elements||[]){if(!w.geometry||!w.nodes)continue;const st=w.tags&&w.tags.highway==="steps";
-    let prev=null;w.geometry.forEach((g,i)=>{const id=w.nodes[i];if(!nodes.has(id))nodes.set(id,{id,lon:g.lon,lat:g.lat,z:null,inE:[]});
-      if(prev!=null){const a=nodes.get(prev),b=nodes.get(id);edges.push({a:prev,b:id,len:dist([a.lon,a.lat],[b.lon,b.lat]),st});}prev=id;});}
+  for(const w of ways){const st=w.tags&&w.tags.highway==="steps";let prev=null,acc=0,last=null;
+    w.geometry.forEach((g,i)=>{const id=w.nodes[i],pt=[g.lon,g.lat];if(last)acc+=dist(last,pt);last=pt;
+      const keep=prev==null||i===w.nodes.length-1||use.get(id)>1||acc>=30;if(!keep)return;
+      if(!nodes.has(id))nodes.set(id,{id,lon:g.lon,lat:g.lat,z:null,inE:[]});
+      if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st});prev=id;acc=0;});}
   if(!nodes.size){status("Aucun chemin trouvé ici.");return [];}
+  if(nodes.size>60000){status(`Zone trop dense (${nodes.size} points) : réduis le rayon de recherche.`);return [];}
   const arr=[...nodes.values()];const z=await elevations(arr.map(n=>[n.lon,n.lat]));arr.forEach((n,i)=>n.z=z[i]);
   return findClimbs(nodes,edges,T);
 }
@@ -250,9 +262,11 @@ function render(){
 }
 $("results").addEventListener("click",e=>{const x=e.target.closest("[data-i]");if(!x)return;sel=+x.dataset.i;render();window.scrollTo({top:0,behavior:"smooth"});});
 
-$("btnGo").onclick=async()=>{if(!start)return;$("btnGo").disabled=true;RES=[];sel=-1;render();
+let LASTERR="";
+$("btnGo").onclick=async()=>{if(!start)return;LASTERR="";$("btnGo").disabled=true;RES=[];sel=-1;render();
   try{RES=TYPES[type].mode==="loop"?await loops():await climbs();sel=RES.length?0:-1;
-    status(RES.length?`${RES.length} résultat${RES.length>1?"s":""}. Touche-en un pour le voir sur la carte.`:"Rien de convaincant ici : élargis le rayon ou change de départ.");}
+    if(RES.length)status(`${RES.length} résultat${RES.length>1?"s":""}. Touche-en un pour le voir sur la carte.`);
+    else if(!LASTERR)status(TYPES[type].mode==="loop"?"Aucune boucle trouvée : change la distance ou le départ.":"Rien de convaincant ici : augmente le rayon de recherche ou change de départ.");}
   catch(e){status("Erreur : "+e.message);}
   $("btnGo").disabled=false;render();};
 
