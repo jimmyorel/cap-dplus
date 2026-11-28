@@ -22,7 +22,7 @@ h1,h2,.big{font-family:"Barlow Condensed",sans-serif;font-weight:700;line-height
 header{background:var(--night);color:var(--snow);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 header h1{font-size:26px}
 header button,header button.ghost{background:transparent;border:1px solid #ffffff60;color:var(--snow)}
-#btnHome[aria-pressed=true]{background:var(--up);color:#fff;border-color:var(--up)}
+#btnHome[aria-pressed=true],#btnGps[aria-pressed=true]{background:var(--up);color:#fff;border-color:var(--up)}
 #map{height:42vh;min-height:260px;background:#cfd8dc}
 main{padding:14px 16px 40px;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
@@ -62,7 +62,7 @@ a{color:var(--down)}
   <section class="card">
     <h2>Départ</h2>
     <div class="row">
-      <button id="btnGps">Ma position</button>
+      <button id="btnGps" class="ghost" aria-pressed="false">Ma position</button>
       <button id="btnHome" class="ghost" aria-pressed="false">Maison</button>
       <span class="note">ou touche la carte</span>
     </div>
@@ -133,7 +133,7 @@ function setStart(lat,lon,label){start={lat,lon,label:label||`${lat.toFixed(4)},
   if(startMk)startMk.remove();startMk=L.circleMarker([lat,lon],{radius:9,color:"#fff",weight:3,fillColor:"#ff5a1f",fillOpacity:1}).addTo(map);
   map.setView([lat,lon],Math.max(map.getZoom(),14));$("startTxt").textContent="Départ : "+start.label;$("btnGo").disabled=false;
   const h=LS.get("home",null),isH=!!h&&Math.abs(h.lat-lat)<1e-5&&Math.abs(h.lon-lon)<1e-5;
-  $("btnHome").setAttribute("aria-pressed",String(isH));$("btnSaveHome").hidden=isH;}
+  $("btnHome").setAttribute("aria-pressed",String(isH));$("btnGps").setAttribute("aria-pressed",String(start.label==="ma position"));$("btnSaveHome").hidden=isH;}
 if(start)setStart(start.lat,start.lon,start.label);
 map.on("click",e=>setStart(e.latlng.lat,e.latlng.lng));
 $("btnGps").onclick=()=>{if(!navigator.geolocation){status("Géolocalisation indisponible");return;}$("startTxt").textContent="Recherche de ta position…";
