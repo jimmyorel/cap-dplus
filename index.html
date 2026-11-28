@@ -81,6 +81,14 @@ a{color:var(--down)}
     <div class="status" id="status" role="status"></div>
   </section>
 
+  <section class="card">
+    <h2>Mes côtes</h2>
+    <p class="note">Une côte que l'app ne trouve pas (pelouse du golf, chemin non cartographié) ? Ajoute-la : touche le bas, puis le haut sur la carte. Elle sera proposée en priorité.</p>
+    <div class="row"><button class="ghost" id="btnAddClimb">Ajouter une côte</button></div>
+    <div class="status" id="mineTxt"></div>
+    <div class="list" id="mineList"></div>
+  </section>
+
   <section class="card" id="resCard" hidden>
     <div class="row" style="justify-content:space-between"><h2 id="resTitle">Résultats</h2><button id="btnGpx" class="ghost" disabled>Envoyer vers Suunto (GPX)</button></div>
     <div class="list" id="results"></div>
@@ -135,7 +143,7 @@ function setStart(lat,lon,label){start={lat,lon,label:label||`${lat.toFixed(4)},
   const h=LS.get("home",null),isH=!!h&&Math.abs(h.lat-lat)<1e-5&&Math.abs(h.lon-lon)<1e-5;
   $("btnHome").setAttribute("aria-pressed",String(isH));$("btnGps").setAttribute("aria-pressed",String(start.label==="ma position"));$("btnSaveHome").hidden=isH;}
 if(start)setStart(start.lat,start.lon,start.label);
-map.on("click",e=>setStart(e.latlng.lat,e.latlng.lng));
+map.on("click",e=>{if(PICK)return pickPoint(e.latlng);setStart(e.latlng.lat,e.latlng.lng);});
 $("btnGps").onclick=()=>{if(!navigator.geolocation){status("Géolocalisation indisponible");return;}$("startTxt").textContent="Recherche de ta position…";
   navigator.geolocation.getCurrentPosition(p=>setStart(p.coords.latitude,p.coords.longitude,"ma position"),()=>{$("startTxt").textContent="Position refusée ou introuvable.";},{enableHighAccuracy:true,timeout:15000});};
 $("btnHome").onclick=()=>{const h=LS.get("home",null);if(h)setStart(h.lat,h.lon,"maison");else{$("startTxt").textContent="Pas encore de maison : cherche ton adresse ci-dessous, puis touche « Enregistrer ce départ comme maison ».";$("addr").focus();}};
@@ -228,7 +236,7 @@ async function dplusRoutes(){
       let coords=[],pts=[S,...order.map(c=>c.coords[0].slice(0,2)),S];
       for(let i=0;i<pts.length-1;i++){coords=coords.concat(await leg(pts[i],pts[i+1]));
         const c=order[i];if(c){const up=c.coords,down=[...c.coords].reverse();for(let k=0;k<c.reps;k++)coords=coords.concat(up,down);}}
-      out.push({kind:"loop",coords,climbs:order.map(c=>({gain:c.gain,len:c.len,reps:c.reps,at:c.coords[0]})),km:0,dp:0});
+      out.push({kind:"loop",coords,climbs:order.map(c=>({gain:c.gain,len:c.len,reps:c.reps,at:c.coords[0],line:c.coords,name:c.name||""})),km:0,dp:0});
     }catch(e){LASTERR="Itinéraire refusé : "+e.message;status(LASTERR);}}
   // altitudes IGN sur les liaisons, puis D+ et distance réels
   for(const r of out){const z=await elevations(r.coords.map(c=>[c[0],c[1]]));r.coords=r.coords.map((c,i)=>[c[0],c[1],z[i]??c[2]]);
@@ -240,7 +248,7 @@ async function dplusRoutes(){
 /* ---------- montées (OpenStreetMap + IGN) ---------- */
 async function climbs(T=TYPES[type],r=Math.round((params.rad||1.5)*1000)){
   status("Chemins OpenStreetMap…");
-  const q=`[out:json][timeout:40];way["highway"~"^(path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary)$"]["access"!~"private|no"](around:${r},${start.lat},${start.lon});out geom;`;
+  const q=`[out:json][timeout:40];(way["highway"~"^(path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary)$"]["access"!~"private|no"](around:${r},${start.lat},${start.lon});way["highway"]["golf"](around:${r},${start.lat},${start.lon}););out geom;`;
   let j;try{j=await(await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)})).json();}catch(e){status("OpenStreetMap ne répond pas, réessaie dans un instant.");return [];}
   // graphe simplifié : on ne garde que les carrefours, les extrémités et un point tous les 30 m
   const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes),use=new Map();
@@ -254,7 +262,9 @@ async function climbs(T=TYPES[type],r=Math.round((params.rad||1.5)*1000)){
   if(!nodes.size){status("Aucun chemin trouvé ici.");return [];}
   if(nodes.size>60000){status(`Zone trop dense (${nodes.size} points) : réduis le rayon de recherche.`);return [];}
   const arr=[...nodes.values()];const z=await elevations(arr.map(n=>[n.lon,n.lat]));arr.forEach((n,i)=>n.z=z[i]);
-  return findClimbs(nodes,edges,T);
+  const found=findClimbs(nodes,edges,T),mine=MINE.filter(c=>dist([start.lon,start.lat],c.coords[0])<=r).map(c=>({...c,kind:"climb",mine:true}));
+  const all=[...mine,...found];if(T.sort==="grade")all.sort((a,b)=>b.mine-a.mine||b.grade-a.grade);else all.sort((a,b)=>b.mine-a.mine||b.gain-a.gain);
+  return all;
 }
 function findClimbs(nodes,edges,T){
   const minG=T.sort==="grade"?0.04:0.025;
@@ -280,6 +290,22 @@ function repsFor(c){const vam=LS.get("vam",600);
   const upMin=c.gain/vam*60,downMin=c.len/1000/8*60,cyc=upMin+downMin,n=Math.max(1,Math.floor(params.min/cyc));
   return {reps:n,txt:`${n} allers-retours en ${params.min} min · ≈ ${n*c.gain} m D+ (${fmtMin(cyc)} par tour)`};}
 
+/* ---------- mes côtes ---------- */
+let MINE=LS.get("mine",[]),PICK=null;
+function drawMine(){$("mineList").innerHTML=MINE.map((c,i)=>`<div class="res"><div><b>${esc(c.name)}</b><div class="k">+${c.gain} m sur ${c.len} m · ${(c.grade*100).toFixed(0)} %</div></div><button class="ghost" data-delmine="${i}">Supprimer</button></div>`).join("");}
+$("mineList").addEventListener("click",e=>{const b=e.target.closest("[data-delmine]");if(!b)return;MINE.splice(+b.dataset.delmine,1);LS.set("mine",MINE);drawMine();});
+$("btnAddClimb").onclick=()=>{PICK={pts:[]};$("mineTxt").textContent="Touche le BAS de la côte sur la carte.";window.scrollTo({top:0,behavior:"smooth"});};
+async function pickPoint(ll){PICK.pts.push([ll.lng,ll.lat]);L.circleMarker(ll,{radius:6,color:"#c8102e",fillOpacity:1}).addTo(layer);
+  if(PICK.pts.length<2){$("mineTxt").textContent="Touche maintenant le HAUT de la côte.";return;}
+  const [a,b]=PICK.pts;PICK=null;const len=dist(a,b),n=Math.max(2,Math.round(len/10));
+  const line=[];for(let i=0;i<=n;i++)line.push([a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n]);
+  $("mineTxt").textContent="Calcul du dénivelé…";const z=await elevations(line);const coords=line.map((p,i)=>[p[0],p[1],z[i]]);
+  const gain=Math.round((z[z.length-1]??0)-(z[0]??0));
+  if(!(gain>0)){$("mineTxt").textContent=`Le haut semble plus bas que le bas (${gain} m) : recommence en touchant d'abord le bas.`;return;}
+  const name=`Ma côte ${MINE.length+1}`;MINE.push({name,coords,gain,len:Math.round(len),grade:gain/len});LS.set("mine",MINE);drawMine();
+  $("mineTxt").textContent=`${name} ajoutée : +${gain} m sur ${Math.round(len)} m. Elle sera proposée en priorité dans un rayon de recherche qui la contient.`;}
+drawMine();
+
 /* ---------- affichage ---------- */
 let RES=[],sel=-1;
 function spark(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)return "";const mn=Math.min(...zs),mx=Math.max(...zs)||mn+1;
@@ -290,13 +316,14 @@ function render(){
   $("resCard").hidden=!RES.length;$("btnGpx").disabled=sel<0;
   $("resTitle").textContent=RES.length?(RES[0].kind==="loop"?"Boucles proposées":"Montées trouvées"):"Résultats";
   $("results").innerHTML=RES.map((r,i)=>r.kind==="loop"
-    ?`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>${r.km.toFixed(1).replace(".",",")} km · ${r.dp} m D+</b><div class="k">${r.climbs?esc(r.climbs.map((c,k)=>`côte ${k+1} (+${c.gain} m) × ${c.reps}`).join(" · ")):"Boucle "+(i+1)}</div></div><span class="tag">${r.climbs?"côtes":"boucle"}</span>${spark(r.coords)}</div>`
-    :`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>+${r.gain} m sur ${r.len} m · ${(r.grade*100).toFixed(0)} %</b><div class="k">${esc(repsFor(r).txt)}</div></div>${r.steps?`<span class="tag st">escaliers</span>`:`<span class="tag">montée</span>`}${spark(r.coords)}</div>`).join("")
+    ?`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>${r.km.toFixed(1).replace(".",",")} km · ${r.dp} m D+</b><div class="k">${r.climbs?esc(r.climbs.map((c,k)=>`côte ${k+1}${c.name?" ("+c.name+")":""} +${c.gain} m × ${c.reps}`).join(" · ")):"Boucle "+(i+1)}</div></div><span class="tag">${r.climbs?"côtes":"boucle"}</span>${spark(r.coords)}</div>`
+    :`<div class="res ${i===sel?"sel":""}" data-i="${i}"><div><b>+${r.gain} m sur ${r.len} m · ${(r.grade*100).toFixed(0)} %</b><div class="k">${esc(repsFor(r).txt)}</div></div>${r.mine?`<span class="tag" style="background:#c8102e">${esc(r.name)}</span>`:r.steps?`<span class="tag st">escaliers</span>`:`<span class="tag">montée</span>`}${spark(r.coords)}</div>`).join("")
     ||"";
   layer.clearLayers();
   RES.forEach((r,i)=>{const ll=r.coords.map(c=>[c[1],c[0]]);const pl=L.polyline(ll,{color:i===sel?"#ff5a1f":"#2f86b8",weight:i===sel?6:3,opacity:i===sel?1:.55}).addTo(layer);
     pl.on("click",()=>{sel=i;render();});
-    if(r.climbs&&i===sel)r.climbs.forEach((c,k)=>L.circleMarker([c.at[1],c.at[0]],{radius:6,color:"#ff5a1f",fillOpacity:1}).addTo(layer).bindTooltip("côte "+(k+1)+" ×"+c.reps,{permanent:true,direction:"top",offset:[0,-4]}));
+    if(r.climbs&&i===sel)r.climbs.forEach((c,k)=>{const ln=c.line.map(p=>[p[1],p[0]]);L.polyline(ln,{color:"#c8102e",weight:9,opacity:.9}).addTo(layer);
+      L.circleMarker(ln[0],{radius:6,color:"#fff",weight:2,fillColor:"#c8102e",fillOpacity:1}).addTo(layer).bindTooltip(`côte ${k+1}${c.name?" · "+esc(c.name):""} : +${c.gain} m × ${c.reps}`,{permanent:true,direction:"top",offset:[0,-6]});});
     if(r.kind==="climb")L.circleMarker(ll[0],{radius:5,color:"#2f86b8",fillOpacity:1}).addTo(layer).bindTooltip(String(i+1),{permanent:true,direction:"top",offset:[0,-4]});});
   if(sel>=0){const b=L.polyline(RES[sel].coords.map(c=>[c[1],c[0]])).getBounds();map.fitBounds(b,{padding:[30,30],maxZoom:17});}
 }
