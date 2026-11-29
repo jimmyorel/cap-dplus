@@ -16,17 +16,33 @@
 :root{--night:#0f1f2c;--snow:#eef2f3;--bg:#f4f5f2;--card:#fff;--ink:#13202b;--mut:#5b6873;--line:#d9ddd8;--up:#ff5a1f;--down:#2f86b8;--red:#c8102e}
 @media(prefers-color-scheme:dark){:root{--bg:#0c151d;--card:#121f2a;--ink:#e8ecee;--mut:#9aa8b2;--line:#23323e}}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow-x:clip;padding-bottom:env(safe-area-inset-bottom)}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+#app{height:100dvh;display:flex;flex-direction:column}
 h1,h2,.big{font-family:"Barlow Condensed",sans-serif;font-weight:700;line-height:1.05;margin:0}
-header{background:var(--night);color:var(--snow);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px}
-header h1{font-size:26px}
-header button,header button.ghost{background:transparent;border:1px solid #ffffff60;color:var(--snow)}
-.mapwrap{position:relative}
-#map{height:58vh;min-height:320px;background:#cfd8dc}
-.over{position:absolute;left:0;right:0;bottom:12px;z-index:500;display:flex;justify-content:center;gap:8px;pointer-events:none;padding:0 12px;flex-wrap:wrap}
+header{background:var(--night);color:var(--snow);padding:calc(8px + env(safe-area-inset-top)) 12px 8px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+header h1{font-size:24px}
+header .row{gap:6px}
+header button,header button.ghost{background:transparent;border:1px solid #ffffff60;color:var(--snow);min-height:40px;padding:6px 12px}
+.startbar{background:var(--card);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-direction:column;gap:6px}
+.startbar .row{gap:6px;flex-wrap:wrap}
+.startbar .row button{flex:none;min-height:40px;padding:6px 12px;font-size:15px}
+.startbar b{font-family:"Barlow Condensed",sans-serif;font-size:18px;margin-right:4px;flex:none}
+#startTxt{font-size:13.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mapwrap{position:relative;flex:1;min-height:200px}
+#map{position:absolute;inset:0;background:#cfd8dc}
+.over{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));z-index:500;display:flex;justify-content:center;gap:8px;pointer-events:none;padding:0 12px;flex-wrap:wrap}
 .over>*{pointer-events:auto;box-shadow:0 4px 14px #0004}
-.pick{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:500;background:var(--night);color:#fff;padding:8px 14px;border-radius:99px;font-weight:600;font-size:15px;box-shadow:0 4px 14px #0005;white-space:nowrap}
+#status{position:absolute;top:10px;left:56px;right:56px;z-index:500;background:#0f1f2ce6;color:#fff;padding:8px 12px;border-radius:12px;font-size:14px;text-align:center;box-shadow:0 4px 14px #0004}
+#status:empty{display:none}
+#status.err{background:#c8102ee6;color:#fff}
+.pick{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:501;background:var(--up);color:#fff;padding:8px 14px;border-radius:99px;font-weight:600;font-size:15px;box-shadow:0 4px 14px #0005;white-space:nowrap}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0004;max-height:62dvh;overflow:auto;padding:6px 14px calc(16px + env(safe-area-inset-bottom))}
+#sheet .grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:4px auto 8px}
+#sheet section{display:flex;flex-direction:column;gap:10px;max-width:760px;margin:0 auto}
+.from{background:var(--bg);border-radius:10px;padding:8px 10px;font-size:14.5px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.from b{font-weight:600}
 main{padding:14px 16px 40px;max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px}
 h2{font-size:22px}
@@ -41,7 +57,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--up);outline-off
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
 .note{font-size:14px;color:var(--mut);margin:0}
 .status{font-size:14px;color:var(--mut);min-height:20px}
-.err{color:var(--red);font-weight:600}
+.status.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .kpi{background:var(--bg);border-radius:10px;padding:8px 10px}
 .kpi b{font-family:"Barlow Condensed",sans-serif;font-size:26px;display:block;line-height:1.1}
@@ -67,22 +83,25 @@ a{color:var(--down)}
 </style>
 </head>
 <body>
-<header><h1>Cap D+</h1><button id="btnSettings" class="ghost">Réglages</button></header>
+<div id="app">
+<header><h1>Cap D+</h1><div class="row"><button class="ghost" id="btnFavs">★ Favoris</button><button class="ghost" id="btnSettings" aria-label="Réglages">Réglages</button></div></header>
+<div class="startbar">
+  <div class="row" role="group" aria-label="Départ"><button class="ghost" id="btnHome" aria-pressed="false">Maison</button><button class="ghost" id="btnGps" aria-pressed="false">Position</button><button class="ghost" id="btnTap" aria-pressed="false">Carte</button><button class="ghost" id="btnAddr" aria-pressed="false">Adresse</button></div>
+  <div id="addrRow" hidden><input id="addr" placeholder="ex. 101 rue … Ronchin" autocomplete="off" aria-label="Adresse de départ"><div id="sugg" class="sugg" hidden></div></div>
+  <div class="row" style="justify-content:space-between;align-items:center"><div id="startTxt">Aucun départ choisi.</div><button class="ghost" id="btnSaveHome" hidden style="min-height:34px;padding:4px 10px;font-size:14px">Définir comme maison</button></div>
+</div>
 <div class="mapwrap">
   <div id="map" role="region" aria-label="Carte"></div>
+  <div id="status" role="status">Place la carte sur une zone, puis « Chercher le D+ ici ».</div>
   <div class="pick" id="pickTxt" hidden></div>
-  <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btn3d">3D</button><button class="ghost" id="btnClear" hidden>✕ Effacer la sélection</button></div>
+  <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btnFilt">Filtres</button><button class="ghost" id="btn3d">3D</button><button class="ghost" id="btnClear" hidden>✕ Effacer</button></div>
 </div>
-<main>
-  <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span><span>● point blanc : sur un parcours balisé</span><span><i style="background:repeating-linear-gradient(90deg,#ff7a1a 0 5px,transparent 5px 8px)"></i>pente hors chemin</span></div>
-  <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRoute" style="width:22px;min-height:22px;margin:0"> Seulement les côtes sur un parcours balisé (rando, trail)</label>
-  <details><summary class="note" style="cursor:pointer">Options avancées</summary>
-  <div class="row" style="gap:16px;margin-top:8px"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRelief" style="width:22px;min-height:22px;margin:0"> Pentes hors chemin (relief)</label>
-  <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optAll" style="width:22px;min-height:22px;margin:0"> Zones incertaines</label></div></details>
-  <div class="status" id="status" role="status">Déplace la carte sur une zone, puis « Chercher le D+ ici ». Touche ensuite une côte.</div>
+</div>
 
-  <section class="card" id="spotCard" hidden>
-    <div class="row" style="justify-content:space-between"><h2 id="spotTitle">Côte</h2><div class="row"><button class="ghost" id="btnFav">☆ Favori</button><button class="ghost" id="btnClose" aria-label="Fermer la fiche">✕</button></div></div>
+<div id="sheet" hidden>
+  <div class="grab"></div>
+  <section id="spotCard" hidden>
+    <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2 id="spotTitle">Côte</h2><div class="row" style="flex-wrap:nowrap"><button class="ghost" id="btnFav">☆ Favori</button><button class="ghost" id="btnClose" aria-label="Fermer la fiche">✕</button></div></div>
     <div class="kpis"><div class="kpi"><b id="kGain">–</b><span>D+ cumulé par montée</span></div><div class="kpi"><b id="kLen">–</b><span>longueur</span></div><div class="kpi"><b id="kGrade">–</b><span>pente moyenne</span></div></div>
     <div id="spotProf"></div>
     <button class="ghost" id="btnEdit">Ajuster le segment (raccourcir / allonger)</button>
@@ -92,36 +111,38 @@ a{color:var(--down)}
       <div class="kpis" style="margin-top:8px"><div class="kpi"><b id="eGain">–</b><span>D+ cumulé</span></div><div class="kpi"><b id="eLen">–</b><span>longueur</span></div><div class="kpi"><b id="eGrade">–</b><span>pente</span></div></div>
       <div class="row" style="margin-top:8px"><button id="edSave">Enregistrer</button><button class="ghost" id="edCancel">Annuler</button></div>
     </div>
+    <h2 style="font-size:20px;margin-top:6px">Séance</h2>
+    <div class="from"><span>Départ : <b id="fromTxt">aucun</b></span><span class="note">à changer en haut</span></div>
     <div class="grid">
-      <label>D+ visé pour la séance (m)<input id="tgtDp" type="number" inputmode="numeric" step="10"></label>
-      <label>Distance max (km, facultatif)<input id="maxKm" type="number" inputmode="decimal" step="0.5" placeholder="sans limite"></label>
+      <label>D+ visé (m)<input id="tgtDp" type="number" inputmode="numeric" step="10"></label>
+      <label>Distance max (km)<input id="maxKm" type="number" inputmode="decimal" step="0.5" placeholder="sans limite"></label>
     </div>
     <div class="row"><button id="btnSession">Séance aller-retour</button><button class="ghost" id="btnGoTo">Juste y aller</button></div>
     <div class="status" id="spotStatus"></div>
     <div id="routeBox" hidden>
       <div class="kpis"><div class="kpi"><b id="rKm">–</b><span>km au total</span></div><div class="kpi"><b id="rDp">–</b><span>m de D+</span></div><div class="kpi"><b id="rReps">–</b><span>montées</span></div></div>
       <div id="routeProf"></div>
-      <button id="btnGpx" style="margin-top:8px">Envoyer vers Suunto (GPX)</button>
+      <button id="btnGpx" style="margin-top:8px;width:100%">Envoyer vers Suunto (GPX)</button>
     </div>
   </section>
 
-  <section class="card">
-    <h2>Départ</h2>
-    <div class="row"><button class="ghost" id="btnHome" aria-pressed="false">Maison</button><button class="ghost" id="btnGps" aria-pressed="false">Ma position</button><button class="ghost" id="btnTap" aria-pressed="false">Toucher la carte</button></div>
-    <label>Adresse<input id="addr" placeholder="ex. 101 rue … Ronchin" autocomplete="off"></label>
-    <div id="sugg" class="sugg" hidden></div>
-    <div class="status" id="startTxt">Aucun départ choisi.</div>
-    <button class="ghost" id="btnSaveHome" hidden>Enregistrer ce départ comme maison</button>
-  </section>
-
-  <section class="card">
-    <h2>Mes favoris</h2>
-    <p class="note">Ajoute une côte trouvée avec « ☆ Favori », ou une côte que l'app ne voit pas (pelouse, chemin non cartographié) : touche « Ajouter à la main », puis son bas et son haut sur la carte.</p>
-    <div class="row"><button class="ghost" id="btnAddClimb">Ajouter à la main</button></div>
+  <section id="favPanel" hidden>
+    <div class="row" style="justify-content:space-between"><h2>Mes favoris</h2><button class="ghost" data-closesheet aria-label="Fermer">✕</button></div>
+    <button class="ghost" id="btnAddClimb">+ Ajouter une côte à la main</button>
+    <p class="note">Touche le bas puis le haut de la côte sur la carte. Utile pour une pelouse ou un chemin non cartographié.</p>
     <div class="list" id="favList"></div>
   </section>
-  <p class="note">Carte et chemins © contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · itinéraires <a href="https://openrouteservice.org">openrouteservice</a> (HeiGIT) · altitudes IGN RGE ALTI, Open-Meteo/Copernicus hors de France · adresses Base Adresse Nationale.</p>
-</main>
+
+  <section id="filtPanel" hidden>
+    <div class="row" style="justify-content:space-between"><h2>Filtres et légende</h2><button class="ghost" data-closesheet aria-label="Fermer">✕</button></div>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRoute" style="width:22px;min-height:22px;margin:0"> Seulement les côtes sur un parcours balisé</label>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRelief" style="width:22px;min-height:22px;margin:0"> Ajouter les pentes hors chemin (relief)</label>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optAll" style="width:22px;min-height:22px;margin:0"> … y compris en zone incertaine</label>
+    <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span><span>point blanc au sommet : parcours balisé</span><span><i style="background:repeating-linear-gradient(90deg,#ff7a1a 0 5px,transparent 5px 8px)"></i>pente hors chemin</span></div>
+    <p class="note">Fond de carte (plan, photo aérienne IGN, satellite) : bouton en haut à droite de la carte.</p>
+    <p class="note">Carte et chemins © contributeurs <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · itinéraires <a href="https://openrouteservice.org">openrouteservice</a> (HeiGIT) · altitudes IGN RGE ALTI, Open-Meteo/Copernicus hors de France · adresses Base Adresse Nationale.</p>
+  </section>
+</div>
 
 <dialog id="dlg">
   <h2 style="margin-bottom:8px">Réglages</h2>
@@ -141,6 +162,9 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const LS={get(k,d){try{const v=localStorage.getItem("capdplus."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("capdplus."+k,JSON.stringify(v))}catch(e){}}};
 const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.org/pelias/v1";
 const status=(t,el="status",err)=>{const x=$(el);x.textContent=t;x.classList.toggle("err",!!err);};
+function openSheet(id){["spotCard","favPanel","filtPanel"].forEach(x=>$(x).hidden=x!==id);$("sheet").hidden=!id;if(id)$("sheet").scrollTop=0;}
+const sheetPad=()=>$("sheet").hidden?20:$("sheet").offsetHeight+20;
+document.addEventListener("click",e=>{if(e.target.closest("[data-closesheet]"))openSheet(null);});
 const R=6371000,rad=Math.PI/180;
 function dist(a,b){const d=Math.sin((b[1]-a[1])*rad/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin((b[0]-a[0])*rad/2)**2;return 2*R*Math.asin(Math.sqrt(d));}
 const kmOf=cs=>{let t=0;for(let i=1;i<cs.length;i++)t+=dist(cs[i-1],cs[i]);return t/1000;};
@@ -162,14 +186,17 @@ map.on("click",e=>{if(MODE==="start"){setStart(e.latlng.lat,e.latlng.lng);setMod
 let start=LS.get("start",null),startMk=null;
 function setStart(lat,lon,label){start={lat,lon,label:label||`point ${lat.toFixed(4)}, ${lon.toFixed(4)}`};LS.set("start",start);
   if(startMk)startMk.remove();startMk=L.marker([lat,lon],{title:"Départ"}).addTo(map);
-  $("startTxt").textContent="Départ : "+start.label;
+  $("startTxt").textContent="Départ : "+start.label;$("fromTxt").textContent=start.label;$("addrRow").hidden=true;$("btnAddr").setAttribute("aria-pressed","false");
   const h=LS.get("home",null),isH=!!h&&Math.abs(h.lat-lat)<1e-5&&Math.abs(h.lon-lon)<1e-5;
   $("btnHome").setAttribute("aria-pressed",String(isH));$("btnGps").setAttribute("aria-pressed",String(start.label==="ma position"));$("btnSaveHome").hidden=isH;}
 if(start){setStart(start.lat,start.lon,start.label);map.setView([start.lat,start.lon],15);}
 $("btnTap").onclick=()=>setMode(MODE==="start"?null:"start","Touche la carte pour placer le départ");
+$("btnAddr").onclick=()=>{const o=$("addrRow").hidden;$("addrRow").hidden=!o;$("btnAddr").setAttribute("aria-pressed",String(o));if(o)$("addr").focus();};
+$("btnFavs").onclick=()=>openSheet($("favPanel").hidden?"favPanel":null);
+$("btnFilt").onclick=()=>openSheet($("filtPanel").hidden?"filtPanel":null);
 $("btnGps").onclick=()=>{if(!navigator.geolocation)return;$("startTxt").textContent="Recherche de ta position…";
   navigator.geolocation.getCurrentPosition(p=>{setStart(p.coords.latitude,p.coords.longitude,"ma position");map.setView([p.coords.latitude,p.coords.longitude],15);},()=>{$("startTxt").textContent="Position refusée ou introuvable.";},{enableHighAccuracy:true,timeout:15000});};
-$("btnHome").onclick=()=>{const h=LS.get("home",null);if(h){setStart(h.lat,h.lon,"maison");map.setView([h.lat,h.lon],15);}else{$("startTxt").textContent="Pas encore de maison : cherche ton adresse, puis « Enregistrer ce départ comme maison ».";$("addr").focus();}};
+$("btnHome").onclick=()=>{const h=LS.get("home",null);if(h){setStart(h.lat,h.lon,"maison");map.setView([h.lat,h.lon],15);}else{$("startTxt").textContent="Pas encore de maison : cherche ton adresse, puis « Définir comme maison ».";$("addrRow").hidden=false;$("btnAddr").setAttribute("aria-pressed","true");$("addr").focus();}};
 $("btnSaveHome").onclick=()=>{if(!start)return;LS.set("home",{lat:start.lat,lon:start.lon});setStart(start.lat,start.lon,"maison");};
 let gt;$("addr").addEventListener("input",()=>{clearTimeout(gt);const q=$("addr").value.trim();if(q.length<3){$("sugg").hidden=true;return;}gt=setTimeout(()=>geocode(q),400);});
 async function geocode(q){const key=LS.get("key","");const c=map.getCenter();
@@ -340,11 +367,11 @@ function drawFav(){favLayer.clearLayers();
     L.polyline(ll,{opacity:0,weight:24}).addTo(favLayer).on("click",()=>selectSpot({...c,fav:true}));});
   $("favList").innerHTML=FAV.map((c,i)=>`<div class="item" data-f="${i}"><div><b>${esc(c.name)}</b><div class="k">+${c.gain} m sur ${c.len} m · ${nf(c.grade*100)} %</div></div><button class="ghost" data-del="${i}" aria-label="Supprimer ${esc(c.name)}">Supprimer</button></div>`).join("")||`<p class="note">Aucun favori pour l'instant.</p>`;}
 $("favList").addEventListener("click",e=>{const d=e.target.closest("[data-del]");if(d){FAV.splice(+d.dataset.del,1);LS.set("mine",FAV);drawFav();e.stopPropagation();return;}
-  const it=e.target.closest("[data-f]");if(!it)return;const c=FAV[+it.dataset.f];selectSpot({...c,fav:true});map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{padding:[40,40],maxZoom:17});window.scrollTo({top:0,behavior:"smooth"});});
+  const it=e.target.closest("[data-f]");if(!it)return;const c=FAV[+it.dataset.f];selectSpot({...c,fav:true});map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,60],paddingBottomRight:[30,sheetPad()],maxZoom:17});});
 $("btnFav").onclick=()=>{if(!SEL)return;if(isFav(SEL)){FAV=FAV.filter(f=>favKey(f)!==favKey(SEL));SEL.fav=false;}
   else{const name=prompt("Nom de cette côte ?",SEL.name||`Côte ${FAV.length+1}`);if(name===null)return;SEL.name=name.trim()||`Côte ${FAV.length+1}`;FAV.push({name:SEL.name,coords:SEL.coords,gain:SEL.gain,len:SEL.len,grade:SEL.grade,steps:!!SEL.steps});SEL.fav=true;}
   LS.set("mine",FAV);drawFav();showSpot();};
-$("btnAddClimb").onclick=()=>{PICKPTS=[];setMode("climb","Touche le BAS de la côte");window.scrollTo({top:0,behavior:"smooth"});};
+$("btnAddClimb").onclick=()=>{PICKPTS=[];openSheet(null);setMode("climb","Touche le BAS de la côte");};
 async function pickPoint(ll){PICKPTS.push([ll.lng,ll.lat]);L.circleMarker(ll,{radius:6,color:"#c8102e",fillOpacity:1}).addTo(routeLayer);
   if(PICKPTS.length<2){setMode("climb","Touche maintenant le HAUT de la côte");return;}
   setMode(null);const [a,b]=PICKPTS;const len=dist(a,b),n=Math.max(2,Math.round(len/10));
@@ -364,7 +391,8 @@ function prof(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)ret
 function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
-  showSpot();$("spotCard").hidden=false;$("btnClear").hidden=false;setTimeout(()=>$("spotCard").scrollIntoView({behavior:"smooth",block:"start"}),50);}
+  showSpot();openSheet("spotCard");$("btnClear").hidden=false;
+  setTimeout(()=>map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[40,70],paddingBottomRight:[40,sheetPad()],maxZoom:Math.max(map.getZoom(),16)}),60);}
 function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":(c.steps?"Escaliers":"Côte")+(c.route?" · parcours balisé":""));$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
   if(c.coords.every(p=>p[2]!=null)){const g=cumUp(c.coords);if(g>0){c.gain=g;c.grade=g/c.len;}}$("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
   $("tgtDp").value=LS.get("tgt",300);$("maxKm").value=LS.get("maxkm","");}
@@ -377,7 +405,7 @@ async function leg(a,b){const key=LS.get("key","");if(!key){askKey();throw new E
   return j.features[0].geometry.coordinates;}
 let ROUTE=null;
 async function buildRoute(withReps){
-  if(!SEL)return;if(!start){status("Choisis d'abord un départ (section Départ).","spotStatus",true);$("startTxt").scrollIntoView({behavior:"smooth"});return;}
+  if(!SEL)return;if(!start){status("Choisis d'abord un départ dans la barre « Départ » en haut.","spotStatus",true);return;}
   $("btnSession").disabled=$("btnGoTo").disabled=true;$("routeBox").hidden=true;
   try{
     const S=[start.lon,start.lat],bottom=SEL.coords[0].slice(0,2);
@@ -398,13 +426,13 @@ async function buildRoute(withReps){
     routeLayer.clearLayers();
     L.polyline(coords.map(p=>[p[1],p[0]]),{color:"#2f86b8",weight:5}).addTo(routeLayer);
     L.polyline(SEL.coords.map(p=>[p[1],p[0]]),{color:"#c8102e",weight:9}).addTo(routeLayer);
-    map.fitBounds(L.polyline(coords.map(p=>[p[1],p[0]])).getBounds(),{padding:[30,30],maxZoom:17});
+    map.fitBounds(L.polyline(coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,70],paddingBottomRight:[30,sheetPad()],maxZoom:17});
     $("rKm").textContent=nf(ROUTE.km,1);$("rDp").textContent=ROUTE.dp;$("rReps").textContent=withReps?reps:"–";$("routeProf").innerHTML=prof(coords);$("routeBox").hidden=false;
     const vam=LS.get("vam",600),dur=ROUTE.km/9*60+ROUTE.dp/vam*60*0.5;
     status(withReps?`${reps} montées-descentes de la côte. Durée estimée : ${fmtMin(dur)}.`+(ROUTE.dp<(+$("tgtDp").value||0)*0.9?" Distance max atteinte avant le D+ visé.":""):"Itinéraire jusqu'à la côte, montée comprise.","spotStatus");
   }catch(e){status(e.message||"Erreur","spotStatus",true);}
   $("btnSession").disabled=$("btnGoTo").disabled=false;}
-function clearSel(){if(ED)closeEd();SEL=null;ROUTE=null;routeLayer.clearLayers();$("spotCard").hidden=true;$("routeBox").hidden=true;$("btnClear").hidden=true;window.scrollTo({top:0,behavior:"smooth"});}
+function clearSel(){if(ED)closeEd();SEL=null;ROUTE=null;routeLayer.clearLayers();openSheet(null);$("routeBox").hidden=true;$("btnClear").hidden=true;}
 $("btnClear").onclick=clearSel;$("btnClose").onclick=clearSel;
 $("btnSession").onclick=()=>buildRoute(true);$("btnGoTo").onclick=()=>buildRoute(false);
 
