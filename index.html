@@ -74,9 +74,11 @@ a{color:var(--down)}
   <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btn3d">3D</button><button class="ghost" id="btnClear" hidden>✕ Effacer la sélection</button></div>
 </div>
 <main>
-  <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span><span><i style="background:repeating-linear-gradient(90deg,#ff7a1a 0 5px,transparent 5px 8px)"></i>pente hors chemin</span></div>
-  <div class="row" style="gap:16px"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRelief" style="width:22px;min-height:22px;margin:0"> Chercher aussi les pentes hors chemin</label>
-  <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optAll" style="width:22px;min-height:22px;margin:0"> Montrer aussi les zones incertaines</label></div>
+  <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span><span>● point blanc : sur un parcours balisé</span><span><i style="background:repeating-linear-gradient(90deg,#ff7a1a 0 5px,transparent 5px 8px)"></i>pente hors chemin</span></div>
+  <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRoute" style="width:22px;min-height:22px;margin:0"> Seulement les côtes sur un parcours balisé (rando, trail)</label>
+  <details><summary class="note" style="cursor:pointer">Options avancées</summary>
+  <div class="row" style="gap:16px;margin-top:8px"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRelief" style="width:22px;min-height:22px;margin:0"> Pentes hors chemin (relief)</label>
+  <label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optAll" style="width:22px;min-height:22px;margin:0"> Zones incertaines</label></div></details>
   <div class="status" id="status" role="status">Déplace la carte sur une zone, puis « Chercher le D+ ici ». Touche ensuite une côte.</div>
 
   <section class="card" id="spotCard" hidden>
@@ -212,16 +214,16 @@ let SPOTS=[],SEL=null;
 function findClimbs(nodes,edges,opt){
   const minG=0.025;
   for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(a.z==null||b.z==null||e.len<1)continue;const dz=b.z-a.z;
-    if(dz>0&&(dz/e.len>=minG||e.st))b.inE.push({from:a,len:e.len,dz,st:e.st});else if(dz<0&&(-dz/e.len>=minG||e.st))a.inE.push({from:b,len:e.len,dz:-dz,st:e.st});}
+    if(dz>0&&(dz/e.len>=minG||e.st))b.inE.push({from:a,len:e.len,dz,st:e.st,rt:e.rt});else if(dz<0&&(-dz/e.len>=minG||e.st))a.inE.push({from:b,len:e.len,dz:-dz,st:e.st,rt:e.rt});}
   const ord=[...nodes.values()].filter(n=>n.z!=null).sort((a,b)=>a.z-b.z);
-  for(const n of ord){n.g=0;n.d=0;n.p=null;n.s=false;for(const e of n.inE){const f=e.from;if(f.g==null)continue;const g=f.g+e.dz,d=f.d+e.len;
-    if(d>opt.maxLen)continue;if(g>n.g+0.01||(Math.abs(g-n.g)<0.01&&d<n.d)){n.g=g;n.d=d;n.p=f;n.s=f.s||e.st;}}}
+  for(const n of ord){n.g=0;n.d=0;n.p=null;n.s=false;n.rl=0;for(const e of n.inE){const f=e.from;if(f.g==null)continue;const g=f.g+e.dz,d=f.d+e.len;
+    if(d>opt.maxLen)continue;if(g>n.g+0.01||(Math.abs(g-n.g)<0.01&&d<n.d)){n.g=g;n.d=d;n.p=f;n.s=f.s||e.st;n.rl=f.rl+(e.rt?e.len:0);}}}
   const cand=ord.filter(n=>n.g>=opt.minGain&&n.d>=opt.minLen).sort((a,b)=>b.g-a.g);
   const used=new Set(),out=[];
   for(const n of cand){const path=[];let c=n;while(c){path.push(c);c=c.p;}path.reverse();
     const over=path.filter(p=>used.has(p.id)).length;if(over>path.length*0.3)continue;
     path.forEach(p=>used.add(p.id));
-    out.push({coords:path.map(p=>[p.lon,p.lat,p.z]),gain:Math.round(n.g),len:Math.round(n.d),grade:n.g/n.d,steps:n.s});
+    out.push({coords:path.map(p=>[p.lon,p.lat,p.z]),gain:Math.round(n.g),len:Math.round(n.d),grade:n.g/n.d,steps:n.s,route:n.rl>=n.d*0.5});
     if(out.length>=opt.max)break;}
   return out;
 }
@@ -236,18 +238,19 @@ $("btnScan").onclick=async()=>{
     const bb=`${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
     const hw=big?"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|tertiary":"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary";
     if(big)status("Grande zone : chemins OpenStreetMap… (ça peut prendre 1 à 2 minutes)");
-    const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"](${bb});way["highway"]["golf"](${bb}););out geom;`;
+    const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"](${bb});way["highway"]["golf"](${bb}););out geom;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
     const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)});
     if(!r.ok)throw new Error("OpenStreetMap est saturé ("+r.status+"), réessaie dans une minute.");
     const j=await r.json();
     const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes),use=new Map();
     ways.forEach(w=>w.nodes.forEach((id,i)=>use.set(id,(use.get(id)||0)+(i===0||i===w.nodes.length-1?2:1))));
     const nodes=new Map(),edges=[];
-    for(const w of ways){const st=w.tags&&w.tags.highway==="steps";let prev=null,acc=0,last=null;
+    const RW=new Set();(j.elements||[]).filter(e=>e.type==="relation").forEach(r=>(r.members||[]).forEach(m=>{if(m.type==="way")RW.add(m.ref);}));
+    for(const w of ways){const st=w.tags&&w.tags.highway==="steps",rt=RW.has(w.id);let prev=null,acc=0,last=null;
       w.geometry.forEach((g,i)=>{const id=w.nodes[i],pt=[g.lon,g.lat];if(last)acc+=dist(last,pt);last=pt;
         const keep=prev==null||i===w.nodes.length-1||use.get(id)>1||acc>=step||st;if(!keep)return;
         if(!nodes.has(id))nodes.set(id,{id,lon:g.lon,lat:g.lat,z:null,inE:[]});
-        if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st});prev=id;acc=0;});}
+        if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st,rt});prev=id;acc=0;});}
     if(!nodes.size)throw new Error("Aucun chemin cartographié dans cette zone.");
     if(nodes.size>150000)throw new Error("Zone très dense : zoome un peu et relance.");
     const arr=[...nodes.values()],z=await elevations(arr.map(n=>[n.lon,n.lat]));arr.forEach((n,i)=>n.z=z[i]);
@@ -260,14 +263,15 @@ $("btnScan").onclick=async()=>{
   }catch(e){status(e.message||"Recherche impossible",undefined,true);}
   $("btnScan").disabled=false;};
 function drawSpots(){spotsLayer.clearLayers();
-  SPOTS.forEach((c,i)=>{if(c.relief&&c.acc!=="ok"&&!$("optAll").checked)return;const ll=c.coords.map(p=>[p[1],p[0]]);
+  SPOTS.forEach((c,i)=>{if(c.relief&&c.acc!=="ok"&&!$("optAll").checked)return;if($("optRoute").checked&&!c.route)return;const ll=c.coords.map(p=>[p[1],p[0]]);
     L.polyline(ll,{color:"#fff",weight:9,opacity:.8}).addTo(spotsLayer);
     const pl=L.polyline(ll,{color:colorOf(c),weight:6,dashArray:c.relief?"8 6":null,opacity:c.acc&&c.acc!=="ok"?.55:1}).addTo(spotsLayer);pl.on("click",()=>selectSpot(c));
     L.polyline(ll,{opacity:0,weight:24}).addTo(spotsLayer).on("click",()=>selectSpot(c));
-    L.circleMarker(ll[ll.length-1],{radius:3,color:colorOf(c),fillOpacity:1}).addTo(spotsLayer);});}
+    L.circleMarker(ll[ll.length-1],{radius:c.route?6:3,color:colorOf(c),fillColor:c.route?"#fff":colorOf(c),weight:c.route?3:1,fillOpacity:1}).addTo(spotsLayer);});}
 
-LS.get("optRelief",true)&&($("optRelief").checked=true);$("optAll").checked=LS.get("optAll",false);
-$("optRelief").onchange=()=>LS.set("optRelief",$("optRelief").checked);$("optAll").onchange=()=>{LS.set("optAll",$("optAll").checked);drawSpots();};
+$("optRelief").checked=LS.get("optRelief2",false);$("optRoute").checked=LS.get("optRoute",false);
+$("optRoute").onchange=()=>{LS.set("optRoute",$("optRoute").checked);drawSpots();};$("optAll").checked=LS.get("optAll",false);
+$("optRelief").onchange=()=>LS.set("optRelief2",$("optRelief").checked);$("optAll").onchange=()=>{LS.set("optAll",$("optAll").checked);drawSpots();};
 
 /* ---------- pentes hors chemin : scan du relief IGN + zones accessibles OSM ---------- */
 function ringsOf(el){ // way fermé ou relation multipolygone -> anneaux extérieurs [[lon,lat]...]
@@ -360,7 +364,7 @@ function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
   showSpot();$("spotCard").hidden=false;$("btnClear").hidden=false;setTimeout(()=>$("spotCard").scrollIntoView({behavior:"smooth",block:"start"}),50);}
-function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":c.steps?"Escaliers":"Côte");$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
+function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":(c.steps?"Escaliers":"Côte")+(c.route?" · parcours balisé":""));$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
   $("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
   $("tgtDp").value=LS.get("tgt",300);$("maxKm").value=LS.get("maxkm","");}
 $("tgtDp").addEventListener("input",()=>LS.set("tgt",+$("tgtDp").value||0));$("maxKm").addEventListener("input",()=>LS.set("maxkm",$("maxKm").value));
