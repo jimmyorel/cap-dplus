@@ -223,12 +223,15 @@ function findClimbs(nodes,edges,opt){
 const colorOf=c=>c.fav?"#c8102e":c.steps?"#7a3fd0":c.grade>0.10?"#d62828":c.grade>=0.06?"#ff7a1a":"#f2b705";
 $("btnScan").onclick=async()=>{
   const b=map.getBounds(),diag=dist([b.getWest(),b.getSouth()],[b.getEast(),b.getNorth()]);
-  if(diag>7000){status("Zone trop grande : zoome un peu (moins de 5 km de large environ), puis relance.",undefined,true);return;}
+  if(diag>15000){status("Zone trop grande : zoome un peu (10 km de large maximum), puis relance.",undefined,true);return;}
+  const big=diag>7000,step=big?50:25;
   $("btnScan").disabled=true;spotsLayer.clearLayers();SPOTS=[];
   try{
     status("Chemins OpenStreetMap…");
     const bb=`${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
-    const q=`[out:json][timeout:40];(way["highway"~"^(path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary)$"]["access"!~"private|no"](${bb});way["highway"]["golf"](${bb}););out geom;`;
+    const hw=big?"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|tertiary":"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary";
+    if(big)status("Grande zone : chemins OpenStreetMap… (ça peut prendre 1 à 2 minutes)");
+    const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"](${bb});way["highway"]["golf"](${bb}););out geom;`;
     const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)});
     if(!r.ok)throw new Error("OpenStreetMap est saturé ("+r.status+"), réessaie dans une minute.");
     const j=await r.json();
@@ -237,16 +240,16 @@ $("btnScan").onclick=async()=>{
     const nodes=new Map(),edges=[];
     for(const w of ways){const st=w.tags&&w.tags.highway==="steps";let prev=null,acc=0,last=null;
       w.geometry.forEach((g,i)=>{const id=w.nodes[i],pt=[g.lon,g.lat];if(last)acc+=dist(last,pt);last=pt;
-        const keep=prev==null||i===w.nodes.length-1||use.get(id)>1||acc>=25||st;if(!keep)return;
+        const keep=prev==null||i===w.nodes.length-1||use.get(id)>1||acc>=step||st;if(!keep)return;
         if(!nodes.has(id))nodes.set(id,{id,lon:g.lon,lat:g.lat,z:null,inE:[]});
         if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st});prev=id;acc=0;});}
     if(!nodes.size)throw new Error("Aucun chemin cartographié dans cette zone.");
-    if(nodes.size>50000)throw new Error("Zone très dense : zoome un peu et relance.");
+    if(nodes.size>150000)throw new Error("Zone très dense : zoome un peu et relance.");
     const arr=[...nodes.values()],z=await elevations(arr.map(n=>[n.lon,n.lat]));arr.forEach((n,i)=>n.z=z[i]);
     if(arr.every(n=>n.z==null))throw new Error("Service d'altitude injoignable, réessaie plus tard.");
-    SPOTS=findClimbs(nodes,edges,{minGain:5,minLen:25,maxLen:3000,max:40});
+    SPOTS=findClimbs(nodes,edges,{minGain:big?8:5,minLen:25,maxLen:4000,max:big?60:40});
     drawSpots();
-    status(SPOTS.length?`${SPOTS.length} côtes trouvées. Touche-en une pour sa fiche.`:"Pas de côte d'au moins 5 m ici. Essaie une autre zone, ou ajoute une côte à la main.");
+    status(SPOTS.length?`${SPOTS.length} côtes trouvées. Touche-en une pour sa fiche.`:"Pas de côte assez marquée ici. Essaie une autre zone, ou ajoute une côte à la main.");
   }catch(e){status(e.message||"Recherche impossible",undefined,true);}
   $("btnScan").disabled=false;};
 function drawSpots(){spotsLayer.clearLayers();
