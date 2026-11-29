@@ -40,10 +40,12 @@ header button,header button.ghost{background:transparent;border:1px solid #fffff
 #status:empty{display:none}
 #status.err{background:#c8102ee6;color:#fff}
 .pick{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:501;background:var(--up);color:#fff;padding:8px 14px;border-radius:99px;font-weight:600;font-size:15px;box-shadow:0 4px 14px #0005;white-space:nowrap}
-#sheet{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0004;max-height:62dvh;overflow:auto;padding:6px 14px calc(16px + env(safe-area-inset-bottom))}
-#sheet .grab{width:100%;height:26px;border:0;background:transparent;display:flex;justify-content:center;align-items:center;cursor:grab;touch-action:none;min-height:0;padding:0;margin:-4px 0 2px}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:1000;overscroll-behavior:contain;background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0004;max-height:72dvh;overflow:auto;padding:6px 14px calc(16px + env(safe-area-inset-bottom))}
+#sheet .grab{width:100%;height:36px;border:0;background:transparent;display:flex;justify-content:center;align-items:center;cursor:grab;touch-action:none;min-height:0;padding:0;margin:-4px 0 2px}
 #sheet .grab::before{content:"";width:44px;height:5px;border-radius:3px;background:var(--mut);opacity:.5}
 #sheet.min{max-height:calc(var(--minh,92px) + env(safe-area-inset-bottom));overflow:hidden}
+#sheet.drag{transition:none!important;overflow:hidden}
+#sheet{transition:max-height .18s ease-out}
 #sheet.min .grab::after{content:"Glisser vers le haut pour la séance";font-size:12px;color:var(--mut);margin-left:10px}
 .pickbar{position:absolute;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:501;display:flex;gap:6px;align-items:center;background:var(--night);color:#fff;padding:6px 6px 6px 14px;border-radius:99px;box-shadow:0 4px 14px #0005;white-space:nowrap;font-weight:600;font-size:15px}
 .pickbar button{min-height:38px;padding:4px 12px;border-radius:99px}
@@ -189,8 +191,16 @@ function placeOver(){const sh=$("sheet");$("over").style.bottom=sh.hidden?"":(sh
 function openSheet(id,min){const sh=$("sheet");["spotCard","favPanel","filtPanel","itinPanel"].forEach(x=>$(x).hidden=x!==id);sh.hidden=!id;sh.classList.toggle("min",!!min);
   sh.style.setProperty("--minh",id==="spotCard"?"178px":"92px");if(id)sh.scrollTop=0;setTimeout(placeOver,0);}
 window.addEventListener("resize",placeOver);const sheetRO=new ResizeObserver(placeOver);sheetRO.observe($("sheet"));
-let gY=null;$("grab").addEventListener("pointerdown",e=>{gY=e.clientY;});
-$("grab").addEventListener("pointerup",e=>{const dy=gY==null?0:e.clientY-gY;gY=null;const sh=$("sheet");if(dy>30)sh.classList.add("min");else if(dy<-30)sh.classList.remove("min");else sh.classList.toggle("min");sh.scrollTop=0;setTimeout(placeOver,0);});
+// Glisser le panneau : il suit le doigt, puis se cale réduit ou agrandi
+let gY=null,gH=0,gMoved=false;
+const sheetMinH=()=>parseFloat(getComputedStyle($("sheet")).getPropertyValue("--minh"))||92,sheetMaxH=()=>window.innerHeight*0.72;
+function gStart(e){const sh=$("sheet");gY=e.clientY;gH=sh.offsetHeight;gMoved=false;sh.classList.add("drag");try{e.currentTarget.setPointerCapture(e.pointerId);}catch(x){}}
+function gMove(e){if(gY==null)return;const dy=e.clientY-gY;if(Math.abs(dy)>6)gMoved=true;if(!gMoved)return;const sh=$("sheet");sh.classList.remove("min");
+  sh.style.maxHeight=Math.min(sheetMaxH(),Math.max(sheetMinH(),gH-dy))+"px";e.preventDefault();}
+function gEnd(e){if(gY==null)return;const sh=$("sheet");sh.classList.remove("drag");
+  if(!gMoved)sh.classList.toggle("min");else{const h=sh.offsetHeight;sh.classList.toggle("min",h<(sheetMinH()+sheetMaxH())/2);}
+  sh.style.maxHeight="";gY=null;sh.scrollTop=0;setTimeout(placeOver,200);}
+["grab"].forEach(id=>{const g=$(id);g.addEventListener("pointerdown",gStart);g.addEventListener("pointermove",gMove);g.addEventListener("pointerup",gEnd);g.addEventListener("pointercancel",gEnd);});
 const sheetPad=()=>$("sheet").hidden?20:$("sheet").offsetHeight+20;
 document.addEventListener("click",e=>{if(e.target.closest("[data-closesheet]"))openSheet(null);});
 const R=6371000,rad=Math.PI/180;
@@ -616,16 +626,21 @@ $("itGo").onclick=async()=>{
     cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);
       c.pen=Math.abs(c.km-T)/T+(D?Math.max(0,D-c.dp)/D+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.12,C:0.25})[c.type]+c.reps*0.004;});
     ITS=cands.sort((a,b)=>a.pen-b.pen).slice(0,3);
-    $("itList").innerHTML=ITS.map((c,i)=>`<div class="item" data-it="${i}"><div><b>${nf(c.km,1)} km · ${c.dp} m D+</b><div class="k">${c.type==="A"?`Boucle sans aller-retour · ${c.climbs.length} côte${c.climbs.length>1?"s":""} sur le chemin`:c.climbs.map(x=>`${esc(x.name||"côte")} +${x.gain} m × ${x.reps}`).join(" · ")}</div></div><span class="tag" style="background:${c.type==="A"?"#1f8a5b":c.type==="B"?"#2f86b8":"#7a3fd0"}">${c.type==="A"?"boucle":c.type==="B"?"1 côte":"2 côtes"}</span></div>`).join("");
+    $("itList").innerHTML=ITS.map((c,i)=>`<div class="item" data-it="${i}"><div><b><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${["#ff5a1f","#2f86b8","#1f8a5b"][i]};margin-right:6px;vertical-align:-1px"></span>${nf(c.km,1)} km · ${c.dp} m D+</b><div class="k">${c.type==="A"?`Boucle sans aller-retour · ${c.climbs.length} côte${c.climbs.length>1?"s":""} sur le chemin`:c.climbs.map(x=>`${esc(x.name||"côte")} +${x.gain} m × ${x.reps}`).join(" · ")}</div></div><span class="tag" style="background:${c.type==="A"?"#1f8a5b":c.type==="B"?"#2f86b8":"#7a3fd0"}">${c.type==="A"?"boucle":c.type==="B"?"1 côte":"2 côtes"}</span></div>`).join("");
     status(`${ITS.length} proposition${ITS.length>1?"s":""}, la meilleure en premier. Touche-en une.`,"itStatus");showIt(0);
   }catch(e){status(e.message||"Erreur","itStatus",true);}
   $("itGo").disabled=false;};
-function showIt(i){const c=ITS[i];if(!c)return;
-  document.querySelectorAll("#itList .item").forEach((x,k)=>x.style.outline=k===i?"2px solid var(--up)":"");
-  routeLayer.clearLayers();L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#2f86b8",weight:5}).addTo(routeLayer);
+const ITC=["#ff5a1f","#2f86b8","#1f8a5b"];
+function showIt(i,fit=true){const c=ITS[i];if(!c)return;
+  document.querySelectorAll("#itList .item").forEach((x,k)=>{x.style.outline=k===i?`3px solid ${ITC[k]}`:"";});
+  routeLayer.clearLayers();
+  ITS.forEach((o,k)=>{if(k===i)return;const ll=o.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#fff",weight:7,opacity:.7}).addTo(routeLayer);
+    L.polyline(ll,{color:ITC[k],weight:4,opacity:.75,dashArray:"10 7"}).addTo(routeLayer).on("click",()=>showIt(k,false));
+    L.polyline(ll,{opacity:0,weight:22}).addTo(routeLayer).on("click",()=>showIt(k,false));});
+  {const ll=c.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#fff",weight:10,opacity:.9}).addTo(routeLayer);L.polyline(ll,{color:ITC[i],weight:6}).addTo(routeLayer);}
   c.climbs.forEach((x,k)=>{const ll=x.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#c8102e",weight:8}).addTo(routeLayer);
     L.circleMarker(ll[0],{radius:6,color:"#fff",weight:2,fillColor:"#c8102e",fillOpacity:1}).addTo(routeLayer).bindTooltip(`${x.name?esc(x.name)+" · ":""}+${x.gain} m${x.reps>1?" × "+x.reps:""}`,{permanent:true,direction:"top",offset:[0,-6]});});
-  map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,70],paddingBottomRight:[30,sheetPad()],maxZoom:16});
+  if(fit)map.fitBounds(L.polyline(ITS.flatMap(o=>o.coords).map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,70],paddingBottomRight:[30,sheetPad()],maxZoom:16});
   ROUTE={coords:c.coords,reps:c.reps,km:c.km,dp:c.dp,name:c.type==="A"?"Boucle":"Côtes"};$("itProf").innerHTML=prof(c.coords);$("itBox").hidden=false;}
 $("itList").addEventListener("click",e=>{const x=e.target.closest("[data-it]");if(x)showIt(+x.dataset.it);});
 $("itGpx").onclick=()=>exportGpx("itStatus");
