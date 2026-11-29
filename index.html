@@ -34,12 +34,19 @@ header button,header button.ghost{background:transparent;border:1px solid #fffff
 #map{position:absolute;inset:0;background:#cfd8dc}
 .over{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));z-index:500;display:flex;justify-content:center;gap:8px;pointer-events:none;padding:0 12px;flex-wrap:wrap}
 .over>*{pointer-events:auto;box-shadow:0 4px 14px #0004}
+.over{flex-wrap:nowrap!important;gap:6px!important}
+.over button{padding:8px 10px;font-size:15px;white-space:nowrap}
 #status{position:absolute;top:10px;left:56px;right:56px;z-index:500;background:#0f1f2ce6;color:#fff;padding:8px 12px;border-radius:12px;font-size:14px;text-align:center;box-shadow:0 4px 14px #0004}
 #status:empty{display:none}
 #status.err{background:#c8102ee6;color:#fff}
 .pick{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:501;background:var(--up);color:#fff;padding:8px 14px;border-radius:99px;font-weight:600;font-size:15px;box-shadow:0 4px 14px #0005;white-space:nowrap}
 #sheet{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0004;max-height:62dvh;overflow:auto;padding:6px 14px calc(16px + env(safe-area-inset-bottom))}
-#sheet .grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:4px auto 8px}
+#sheet .grab{width:100%;height:26px;border:0;background:transparent;display:flex;justify-content:center;align-items:center;cursor:grab;touch-action:none;min-height:0;padding:0;margin:-4px 0 2px}
+#sheet .grab::before{content:"";width:44px;height:5px;border-radius:3px;background:var(--mut);opacity:.5}
+#sheet.min{max-height:calc(92px + env(safe-area-inset-bottom));overflow:hidden}
+#sheet.min .grab::after{content:"Toucher pour agrandir";font-size:12px;color:var(--mut);margin-left:10px}
+.pickbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:501;display:flex;gap:6px;align-items:center;background:var(--night);color:#fff;padding:6px 6px 6px 14px;border-radius:99px;box-shadow:0 4px 14px #0005;white-space:nowrap;font-weight:600;font-size:15px}
+.pickbar button{min-height:38px;padding:4px 12px;border-radius:99px}
 #sheet section{display:flex;flex-direction:column;gap:10px;max-width:760px;margin:0 auto}
 .from{background:var(--bg);border-radius:10px;padding:8px 10px;font-size:14.5px;display:flex;justify-content:space-between;gap:8px;align-items:center}
 .from b{font-weight:600}
@@ -92,14 +99,15 @@ a{color:var(--down)}
 </div>
 <div class="mapwrap">
   <div id="map" role="region" aria-label="Carte"></div>
-  <div id="status" role="status">Place la carte sur une zone, puis « Chercher le D+ ici ».</div>
+  <div id="status" role="status">Place la carte sur une zone, puis « Chercher le D+ ».</div>
   <div class="pick" id="pickTxt" hidden></div>
-  <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btnFilt">Filtres</button><button class="ghost" id="btn3d">3D</button><button class="ghost" id="btnClear" hidden>✕ Effacer</button></div>
+  <div class="pickbar" id="traceBar" hidden><span id="traceTxt">Touche le bas</span><button class="ghost" id="traceUndo">↶</button><button id="traceDone">Terminer</button><button class="ghost" id="traceCancel">✕</button></div>
+  <div class="over" id="over"><button id="btnScan">Chercher le D+</button><button class="ghost" id="btnFilt">Filtres</button><button class="ghost" id="btnTrace">✎ Tracer</button><button class="ghost" id="btn3d">3D</button><button class="ghost" id="btnClear" hidden>✕ Effacer</button></div>
 </div>
 </div>
 
 <div id="sheet" hidden>
-  <div class="grab"></div>
+  <button class="grab" id="grab" aria-label="Réduire ou agrandir le panneau"></button>
   <section id="spotCard" hidden>
     <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2 id="spotTitle">Côte</h2><div class="row" style="flex-wrap:nowrap"><button class="ghost" id="btnFav">☆ Favori</button><button class="ghost" id="btnClose" aria-label="Fermer la fiche">✕</button></div></div>
     <div class="kpis"><div class="kpi"><b id="kGain">–</b><span>D+ cumulé par montée</span></div><div class="kpi"><b id="kLen">–</b><span>longueur</span></div><div class="kpi"><b id="kGrade">–</b><span>pente moyenne</span></div></div>
@@ -129,7 +137,7 @@ a{color:var(--down)}
   <section id="favPanel" hidden>
     <div class="row" style="justify-content:space-between"><h2>Mes favoris</h2><button class="ghost" data-closesheet aria-label="Fermer">✕</button></div>
     <button class="ghost" id="btnAddClimb">+ Ajouter une côte à la main</button>
-    <p class="note">Touche le bas puis le haut de la côte sur la carte. Utile pour une pelouse ou un chemin non cartographié.</p>
+    <p class="note">Aussi accessible avec « ✎ Tracer » sous la carte : touche le bas, puis les points du chemin jusqu'en haut, puis « Terminer ». Utile pour un sentier de terril ou une pelouse.</p>
     <div class="list" id="favList"></div>
   </section>
 
@@ -162,7 +170,11 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const LS={get(k,d){try{const v=localStorage.getItem("capdplus."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("capdplus."+k,JSON.stringify(v))}catch(e){}}};
 const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.org/pelias/v1";
 const status=(t,el="status",err)=>{const x=$(el);x.textContent=t;x.classList.toggle("err",!!err);};
-function openSheet(id){["spotCard","favPanel","filtPanel"].forEach(x=>$(x).hidden=x!==id);$("sheet").hidden=!id;if(id)$("sheet").scrollTop=0;}
+function placeOver(){const sh=$("sheet");$("over").style.bottom=sh.hidden?"":(sh.offsetHeight+10)+"px";}
+function openSheet(id){["spotCard","favPanel","filtPanel"].forEach(x=>$(x).hidden=x!==id);$("sheet").hidden=!id;$("sheet").classList.remove("min");if(id)$("sheet").scrollTop=0;setTimeout(placeOver,0);}
+window.addEventListener("resize",placeOver);const sheetRO=new ResizeObserver(placeOver);sheetRO.observe($("sheet"));
+let gY=null;$("grab").addEventListener("pointerdown",e=>{gY=e.clientY;});
+$("grab").addEventListener("pointerup",e=>{const dy=gY==null?0:e.clientY-gY;gY=null;const sh=$("sheet");if(dy>30)sh.classList.add("min");else if(dy<-30)sh.classList.remove("min");else sh.classList.toggle("min");sh.scrollTop=0;setTimeout(placeOver,0);});
 const sheetPad=()=>$("sheet").hidden?20:$("sheet").offsetHeight+20;
 document.addEventListener("click",e=>{if(e.target.closest("[data-closesheet]"))openSheet(null);});
 const R=6371000,rad=Math.PI/180;
@@ -180,7 +192,7 @@ L.control.layers({"Plan":plan,"Photo aérienne (IGN, France)":ortho,"Satellite (
 const spotsLayer=L.layerGroup().addTo(map),routeLayer=L.layerGroup().addTo(map),favLayer=L.layerGroup().addTo(map);
 let MODE=null,PICKPTS=[];
 function setMode(m,txt){MODE=m;$("pickTxt").hidden=!m;$("pickTxt").textContent=txt||"";$("btnTap").setAttribute("aria-pressed",String(m==="start"));}
-map.on("click",e=>{if(MODE==="start"){setStart(e.latlng.lat,e.latlng.lng);setMode(null);}else if(MODE==="climb")pickPoint(e.latlng);});
+map.on("click",e=>{if(MODE==="start"){setStart(e.latlng.lat,e.latlng.lng);setMode(null);}else if(MODE==="climb"){PICKPTS.push([e.latlng.lng,e.latlng.lat]);traceUpd();}});
 
 /* ---------- départ ---------- */
 let start=LS.get("start",null),startMk=null;
@@ -240,13 +252,13 @@ function gainOf(cs){let g=0,ref=cs[0]?.[2]??0;for(const c of cs){const z=c[2];if
 /* ---------- recherche des côtes dans la zone visible ---------- */
 let SPOTS=[],SEL=null;
 function findClimbs(nodes,edges,opt){
-  const minG=0.025;
+  const minG=0.015;
   for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(a.z==null||b.z==null||e.len<1)continue;const dz=b.z-a.z;
     if(dz>0&&(dz/e.len>=minG||e.st))b.inE.push({from:a,len:e.len,dz,st:e.st,rt:e.rt});else if(dz<0&&(-dz/e.len>=minG||e.st))a.inE.push({from:b,len:e.len,dz:-dz,st:e.st,rt:e.rt});}
   const ord=[...nodes.values()].filter(n=>n.z!=null).sort((a,b)=>a.z-b.z);
   for(const n of ord){n.g=0;n.d=0;n.p=null;n.s=false;n.rl=0;for(const e of n.inE){const f=e.from;if(f.g==null)continue;const g=f.g+e.dz,d=f.d+e.len;
     if(d>opt.maxLen)continue;if(g>n.g+0.01||(Math.abs(g-n.g)<0.01&&d<n.d)){n.g=g;n.d=d;n.p=f;n.s=f.s||e.st;n.rl=f.rl+(e.rt?e.len:0);}}}
-  const cand=ord.filter(n=>n.g>=opt.minGain&&n.d>=opt.minLen).sort((a,b)=>b.g-a.g);
+  const cand=ord.filter(n=>n.g>=opt.minGain&&n.d>=opt.minLen).sort((a,b)=>b.g*(b.rl>=b.d*0.5?1.5:1)-a.g*(a.rl>=a.d*0.5?1.5:1));
   const used=new Set(),out=[];
   for(const n of cand){const path=[];let c=n;while(c){path.push(c);c=c.p;}path.reverse();
     const over=path.filter(p=>used.has(p.id)).length;if(over>path.length*0.3)continue;
@@ -255,6 +267,14 @@ function findClimbs(nodes,edges,opt){
     if(out.length>=opt.max)break;}
   return out;
 }
+// Fusionne les côtes qui s'enchaînent (haut de l'une proche du bas de la suivante, sans grosse descente entre les deux)
+function mergeClimbs(list){let L=list.map(c=>({...c,coords:c.coords.slice()}));let changed=true;
+  while(changed){changed=false;
+    for(let i=0;i<L.length&&!changed;i++)for(let j=0;j<L.length&&!changed;j++){if(i===j)continue;const A=L[i],B=L[j];
+      const top=A.coords[A.coords.length-1],bot=B.coords[0];if(dist(top,bot)>60)continue;if((bot[2]??0)<(top[2]??0)-5)continue;if((B.coords[B.coords.length-1][2]??0)<=(top[2]??0))continue;
+      const coords=[...A.coords,...B.coords];const gain=cumUp(coords),len=Math.round(kmOf(coords)*1000);
+      L[i]={...A,coords,gain,len,grade:gain/len,steps:A.steps||B.steps,route:A.route||B.route,merged:true};L.splice(j,1);changed=true;}}
+  return L.sort((a,b)=>(b.route-a.route)||(b.gain-a.gain));}
 const colorOf=c=>c.fav?"#c8102e":c.steps?"#7a3fd0":c.grade>0.10?"#d62828":c.grade>=0.06?"#ff7a1a":"#f2b705";
 $("btnScan").onclick=async()=>{
   const b=map.getBounds(),diag=dist([b.getWest(),b.getSouth()],[b.getEast(),b.getNorth()]);
@@ -283,7 +303,7 @@ $("btnScan").onclick=async()=>{
     if(nodes.size>150000)throw new Error("Zone très dense : zoome un peu et relance.");
     const arr=[...nodes.values()],z=await elevations(arr.map(n=>[n.lon,n.lat]));arr.forEach((n,i)=>n.z=z[i]);
     if(arr.every(n=>n.z==null))throw new Error("Service d'altitude injoignable, réessaie plus tard.");
-    SPOTS=findClimbs(nodes,edges,{minGain:big?8:5,minLen:25,maxLen:4000,max:big?60:40});
+    SPOTS=mergeClimbs(findClimbs(nodes,edges,{minGain:big?6:4,minLen:20,maxLen:4000,max:big?90:70})).filter(c=>c.gain>=(big?8:5)).slice(0,big?60:40);
     drawSpots();
     if($("optRelief").checked){const rel=await reliefScan(b,big);SPOTS=SPOTS.concat(rel);drawSpots();}
     const nR=SPOTS.filter(x=>x.relief).length,nV=SPOTS.filter(x=>!x.relief||x.acc==="ok"||$("optAll").checked).length;
@@ -371,17 +391,22 @@ $("favList").addEventListener("click",e=>{const d=e.target.closest("[data-del]")
 $("btnFav").onclick=()=>{if(!SEL)return;if(isFav(SEL)){FAV=FAV.filter(f=>favKey(f)!==favKey(SEL));SEL.fav=false;}
   else{const name=prompt("Nom de cette côte ?",SEL.name||`Côte ${FAV.length+1}`);if(name===null)return;SEL.name=name.trim()||`Côte ${FAV.length+1}`;FAV.push({name:SEL.name,coords:SEL.coords,gain:SEL.gain,len:SEL.len,grade:SEL.grade,steps:!!SEL.steps});SEL.fav=true;}
   LS.set("mine",FAV);drawFav();showSpot();};
-$("btnAddClimb").onclick=()=>{PICKPTS=[];openSheet(null);setMode("climb","Touche le BAS de la côte");};
-async function pickPoint(ll){PICKPTS.push([ll.lng,ll.lat]);L.circleMarker(ll,{radius:6,color:"#c8102e",fillOpacity:1}).addTo(routeLayer);
-  if(PICKPTS.length<2){setMode("climb","Touche maintenant le HAUT de la côte");return;}
-  setMode(null);const [a,b]=PICKPTS;const len=dist(a,b),n=Math.max(2,Math.round(len/10));
-  const line=[];for(let i=0;i<=n;i++)line.push([a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n]);
+function startTrace(){PICKPTS=[];openSheet(null);status("");routeLayer.clearLayers();MODE="climb";$("traceBar").hidden=false;traceUpd();}
+function traceUpd(){routeLayer.clearLayers();if(PICKPTS.length)L.polyline(PICKPTS.map(p=>[p[1],p[0]]),{color:"#c8102e",weight:5,dashArray:"6 6"}).addTo(routeLayer);
+  PICKPTS.forEach((p,i)=>L.circleMarker([p[1],p[0]],{radius:i?5:7,color:"#fff",weight:2,fillColor:"#c8102e",fillOpacity:1}).addTo(routeLayer));
+  $("traceTxt").textContent=!PICKPTS.length?"Touche le BAS de la côte":PICKPTS.length===1?"Touche le point suivant":`${PICKPTS.length} points · ${Math.round(kmOf(PICKPTS)*1000)} m`;
+  $("traceDone").disabled=PICKPTS.length<2;$("traceUndo").disabled=!PICKPTS.length;}
+function stopTrace(){MODE=null;$("traceBar").hidden=true;PICKPTS=[];routeLayer.clearLayers();}
+$("btnAddClimb").onclick=startTrace;$("btnTrace").onclick=startTrace;
+$("traceUndo").onclick=()=>{PICKPTS.pop();traceUpd();};$("traceCancel").onclick=stopTrace;
+$("traceDone").onclick=async()=>{if(PICKPTS.length<2)return;const pts=PICKPTS.slice();stopTrace();
+  const line=[];for(let k=1;k<pts.length;k++){const a=pts[k-1],b=pts[k],n=Math.max(1,Math.round(dist(a,b)/10));for(let i=k===1?0:1;i<=n;i++)line.push([a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n]);}
   status("Calcul du dénivelé…");const z=await elevations(line);const coords=line.map((p,i)=>[p[0],p[1],z[i]]);
-  const gain=cumUp(line.map((p,i)=>[p[0],p[1],z[i]]));routeLayer.clearLayers();
-  if(!(gain>0)){status(`Pas de D+ entre ces deux points : recommence en touchant d'abord le bas.`,undefined,true);return;}
-  const name=prompt("Nom de cette côte ?",`Côte ${FAV.length+1}`)||`Côte ${FAV.length+1}`;
-  const c={name,coords,gain,len:Math.round(len),grade:gain/len};FAV.push(c);LS.set("mine",FAV);drawFav();selectSpot({...c,fav:true});
-  status(`${name} ajoutée : +${gain} m sur ${Math.round(len)} m.`);}
+  const gain=cumUp(coords),len=Math.round(kmOf(coords)*1000);
+  if(!(gain>0)){status("Pas de D+ sur ce tracé : commence bien par le bas.",undefined,true);return;}
+  status("");const name=prompt("Nom de cette côte ?",`Côte ${FAV.length+1}`);
+  const c={name:(name||"").trim()||`Côte ${FAV.length+1}`,coords,gain,len,grade:gain/len};
+  if(name!==null){FAV.push(c);LS.set("mine",FAV);drawFav();}selectSpot({...c,fav:name!==null});};
 
 /* ---------- fiche d'une côte ---------- */
 function prof(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)return "";const mn=Math.min(...zs),mx=Math.max(...zs);
