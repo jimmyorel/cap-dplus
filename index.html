@@ -16,7 +16,7 @@
 :root{--night:#0f1f2c;--snow:#eef2f3;--bg:#f4f5f2;--card:#fff;--ink:#13202b;--mut:#5b6873;--line:#d9ddd8;--up:#ff5a1f;--down:#2f86b8;--red:#c8102e}
 @media(prefers-color-scheme:dark){:root{--bg:#0c151d;--card:#121f2a;--ink:#e8ecee;--mut:#9aa8b2;--line:#23323e}}
 *{box-sizing:border-box;min-width:0}
-[hidden]{display:none!important}
+[hidden],#btnClear{display:none!important}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
 #app{height:100dvh;display:flex;flex-direction:column}
@@ -43,8 +43,8 @@ header button,header button.ghost{background:transparent;border:1px solid #fffff
 #sheet{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0004;max-height:62dvh;overflow:auto;padding:6px 14px calc(16px + env(safe-area-inset-bottom))}
 #sheet .grab{width:100%;height:26px;border:0;background:transparent;display:flex;justify-content:center;align-items:center;cursor:grab;touch-action:none;min-height:0;padding:0;margin:-4px 0 2px}
 #sheet .grab::before{content:"";width:44px;height:5px;border-radius:3px;background:var(--mut);opacity:.5}
-#sheet.min{max-height:calc(92px + env(safe-area-inset-bottom));overflow:hidden}
-#sheet.min .grab::after{content:"Toucher pour agrandir";font-size:12px;color:var(--mut);margin-left:10px}
+#sheet.min{max-height:calc(var(--minh,92px) + env(safe-area-inset-bottom));overflow:hidden}
+#sheet.min .grab::after{content:"Glisser vers le haut pour la séance";font-size:12px;color:var(--mut);margin-left:10px}
 .pickbar{position:absolute;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:501;display:flex;gap:6px;align-items:center;background:var(--night);color:#fff;padding:6px 6px 6px 14px;border-radius:99px;box-shadow:0 4px 14px #0005;white-space:nowrap;font-weight:600;font-size:15px}
 .pickbar button{min-height:38px;padding:4px 12px;border-radius:99px}
 #sheet section{display:flex;flex-direction:column;gap:10px;max-width:760px;margin:0 auto}
@@ -171,7 +171,8 @@ const LS={get(k,d){try{const v=localStorage.getItem("capdplus."+k);return v==nul
 const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.org/pelias/v1";
 const status=(t,el="status",err)=>{const x=$(el);x.textContent=t;x.classList.toggle("err",!!err);};
 function placeOver(){const sh=$("sheet");$("over").style.bottom=sh.hidden?"":(sh.offsetHeight+10)+"px";}
-function openSheet(id){["spotCard","favPanel","filtPanel"].forEach(x=>$(x).hidden=x!==id);$("sheet").hidden=!id;$("sheet").classList.remove("min");if(id)$("sheet").scrollTop=0;setTimeout(placeOver,0);}
+function openSheet(id,min){const sh=$("sheet");["spotCard","favPanel","filtPanel"].forEach(x=>$(x).hidden=x!==id);sh.hidden=!id;sh.classList.toggle("min",!!min);
+  sh.style.setProperty("--minh",id==="spotCard"?"178px":"92px");if(id)sh.scrollTop=0;setTimeout(placeOver,0);}
 window.addEventListener("resize",placeOver);const sheetRO=new ResizeObserver(placeOver);sheetRO.observe($("sheet"));
 let gY=null;$("grab").addEventListener("pointerdown",e=>{gY=e.clientY;});
 $("grab").addEventListener("pointerup",e=>{const dy=gY==null?0:e.clientY-gY;gY=null;const sh=$("sheet");if(dy>30)sh.classList.add("min");else if(dy<-30)sh.classList.remove("min");else sh.classList.toggle("min");sh.scrollTop=0;setTimeout(placeOver,0);});
@@ -421,7 +422,7 @@ function prof(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)ret
 function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
-  showSpot();openSheet("spotCard");$("btnClear").hidden=false;
+  showSpot();openSheet("spotCard",true);$("btnClear").hidden=false;
   setTimeout(()=>map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[40,70],paddingBottomRight:[40,sheetPad()],maxZoom:Math.max(map.getZoom(),16)}),60);}
 function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":(c.steps?"Escaliers":"Côte")+(c.route?" · parcours balisé":""));$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
   if(c.coords.every(p=>p[2]!=null)){const g=cumUp(c.coords);if(g>0){c.gain=g;c.grade=g/c.len;}}$("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
