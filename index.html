@@ -174,6 +174,7 @@ a{color:var(--down)}
   <label>Clé API openrouteservice<input id="keyIn" autocomplete="off" spellcheck="false"></label>
   <p class="note">Gardée uniquement sur ce téléphone.</p>
   <button class="ghost" id="keyTest" style="margin-top:8px">Tester la clé</button><div class="note" id="keyRes"></div>
+  <p class="note" id="zoneInfo" style="margin-top:10px"></p><button class="ghost" id="zoneClear">Vider la mémoire des zones</button>
   <label style="margin-top:10px">Vitesse en montée (m/h)<input id="vamIn" type="number" inputmode="numeric" step="50"></label>
   <p class="note">Sert à estimer la durée des séances. Mets ta valeur de test D+ dès que tu l'as.</p>
   <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="ghost" id="dlgCancel">Fermer</button><button id="dlgSave">Enregistrer</button></div>
@@ -330,11 +331,28 @@ async function scanClimbs(b,el="status"){
   const arr=[...nodes.values()],z=await elevations(arr.map(n=>[n.lon,n.lat]),el);arr.forEach((n,i)=>n.z=z[i]);
   if(arr.every(n=>n.z==null))throw new Error("Service d'altitude injoignable, réessaie plus tard.");
   return {big,list:mergeClimbs(findClimbs(nodes,edges,{minGain:big?6:4,minLen:20,maxLen:4000,max:big?90:70})).filter(c=>c.gain>=(big?8:5)).slice(0,big?60:40)};}
+/* ---------- mémoire des zones déjà explorées ---------- */
+let ZC=LS.get("zones",[]);const ZTTL=90*864e5;
+const bbArr=b=>[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
+const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route});
+const inBox=(p,a)=>p[0]>=a[0]&&p[0]<=a[2]&&p[1]>=a[1]&&p[1]<=a[3];
+function zoneFor(a){return ZC.find(z=>z.b[0]<=a[0]+1e-6&&z.b[1]<=a[1]+1e-6&&z.b[2]>=a[2]-1e-6&&z.b[3]>=a[3]-1e-6&&Date.now()-z.t<ZTTL);}
+function saveZones(){let tries=0;while(tries++<50){try{localStorage.setItem("capdplus.zones",JSON.stringify(ZC));return;}catch(e){if(!ZC.length)return;ZC.sort((a,b)=>a.t-b.t);ZC.shift();}}}
+async function cachedScan(b,el,force){const a=bbArr(b),z=force?null:zoneFor(a);
+  if(z)return {big:z.big,list:z.list.filter(c=>c.coords.some(p=>inBox(p,a))),cached:z};
+  const res=await scanClimbs(b,el);
+  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
+  return res;}
+function memorySpots(){const out=[];ZC.filter(z=>Date.now()-z.t<ZTTL).forEach(z=>z.list.forEach(c=>{if(!out.some(o=>dist(o.coords[0],c.coords[0])<25&&dist(o.coords[o.coords.length-1],c.coords[c.coords.length-1])<25))out.push(c);}));return out;}
+function updZoneInfo(){const n=ZC.length;$("zoneInfo").textContent=n?`${n} zone${n>1?"s":""} en mémoire (${memorySpots().length} côtes).`:"Aucune zone en mémoire.";}
+let lastScan={k:"",t:0};
 $("btnScan").onclick=async()=>{
   const b=map.getBounds(),diag=dist([b.getWest(),b.getSouth()],[b.getEast(),b.getNorth()]);
   if(diag>15000){status("Zone trop grande : zoome un peu (10 km de large maximum), puis relance.",undefined,true);return;}
+  const k=bbArr(b).map(v=>v.toFixed(4)).join(","),force=lastScan.k===k&&Date.now()-lastScan.t<60000;
   $("btnScan").disabled=true;spotsLayer.clearLayers();SPOTS=[];
-  try{const res=await scanClimbs(b);SPOTS=res.list;drawSpots();
+  try{const res=await cachedScan(b,"status",force);lastScan={k,t:Date.now()};SPOTS=res.list;drawSpots();
+    if(res.cached){status(`Zone déjà explorée le ${new Date(res.cached.t).toLocaleDateString("fr-FR")} : ${SPOTS.length} côtes en mémoire, sans nouvel appel. Touche à nouveau « Chercher le D+ » pour actualiser.`);$("btnScan").disabled=false;return;}
     if($("optRelief").checked){const rel=await reliefScan(b,res.big);SPOTS=SPOTS.concat(rel);drawSpots();}
     const nR=SPOTS.filter(x=>x.relief).length,nV=SPOTS.filter(x=>!x.relief||x.acc==="ok"||$("optAll").checked).length;
     status(SPOTS.length?`${nV} côtes affichées${nR?` dont ${SPOTS.filter(x=>x.relief&&(x.acc==="ok"||$("optAll").checked)).length} hors chemin`:""}${nR&&!$("optAll").checked&&nV<SPOTS.length?` (${SPOTS.length-nV} pentes en zone incertaine masquées)`:""}. Touche-en une pour sa fiche.`:"Pas de côte assez marquée ici. Essaie une autre zone, ou ajoute une côte à la main.");
@@ -587,7 +605,7 @@ $("itGo").onclick=async()=>{
   let lastE="";try{
     const S=[start.lon,start.lat],rk=Math.min(4.5,Math.max(1.5,T/4)),dLat=rk/110.54,dLon=rk/(111.32*Math.cos(start.lat*rad));
     const bb={getWest:()=>S[0]-dLon,getEast:()=>S[0]+dLon,getSouth:()=>S[1]-dLat,getNorth:()=>S[1]+dLat};
-    const found=(await scanClimbs(bb,"itStatus")).list;
+    const found=(await cachedScan(bb,"itStatus")).list;
     const favs=FAV.filter(f=>dist(S,f.coords[0])<=rk*1000).map(f=>({...f,fav:true}));
     const cl=[...favs,...found.filter(c=>!favs.some(f=>dist(f.coords[0],c.coords[0])<40&&dist(f.coords[f.coords.length-1],c.coords[c.coords.length-1])<40))].filter(c=>c.gain>=6);
     if(!cl.length)throw new Error("Aucune côte autour du départ : essaie un autre départ ou ajoute une côte en favori.");
@@ -645,6 +663,9 @@ function showIt(i,fit=true){const c=ITS[i];if(!c)return;
 $("itList").addEventListener("click",e=>{const x=e.target.closest("[data-it]");if(x)showIt(+x.dataset.it);});
 $("itGpx").onclick=()=>exportGpx("itStatus");
 
+$("zoneClear").onclick=()=>{ZC=[];saveZones();updZoneInfo();SPOTS=[];drawSpots();};
+// au démarrage : afficher les côtes déjà connues
+SPOTS=memorySpots();updZoneInfo();if(SPOTS.length){drawSpots();status(`${SPOTS.length} côtes déjà connues affichées. « Chercher le D+ » pour une nouvelle zone.`);}
 drawFav();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
