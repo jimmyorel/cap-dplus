@@ -83,13 +83,13 @@ a{color:var(--down)}
 
   <section class="card" id="spotCard" hidden>
     <div class="row" style="justify-content:space-between"><h2 id="spotTitle">Côte</h2><div class="row"><button class="ghost" id="btnFav">☆ Favori</button><button class="ghost" id="btnClose" aria-label="Fermer la fiche">✕</button></div></div>
-    <div class="kpis"><div class="kpi"><b id="kGain">–</b><span>D+ par montée</span></div><div class="kpi"><b id="kLen">–</b><span>longueur</span></div><div class="kpi"><b id="kGrade">–</b><span>pente moyenne</span></div></div>
+    <div class="kpis"><div class="kpi"><b id="kGain">–</b><span>D+ cumulé par montée</span></div><div class="kpi"><b id="kLen">–</b><span>longueur</span></div><div class="kpi"><b id="kGrade">–</b><span>pente moyenne</span></div></div>
     <div id="spotProf"></div>
     <button class="ghost" id="btnEdit">Ajuster le segment (raccourcir / allonger)</button>
     <div id="editor" hidden>
       <p class="note">Le profil montre 200 m avant et après le segment, dans son prolongement (en ligne droite). Fais glisser les deux poignées pour choisir le début et la fin.</p>
       <svg id="edSvg" viewBox="0 0 300 150" preserveAspectRatio="none" role="img" aria-label="Profil réglable du segment"></svg>
-      <div class="kpis" style="margin-top:8px"><div class="kpi"><b id="eGain">–</b><span>D+ (bas → haut)</span></div><div class="kpi"><b id="eLen">–</b><span>longueur</span></div><div class="kpi"><b id="eGrade">–</b><span>pente</span></div></div>
+      <div class="kpis" style="margin-top:8px"><div class="kpi"><b id="eGain">–</b><span>D+ cumulé</span></div><div class="kpi"><b id="eLen">–</b><span>longueur</span></div><div class="kpi"><b id="eGrade">–</b><span>pente</span></div></div>
       <div class="row" style="margin-top:8px"><button id="edSave">Enregistrer</button><button class="ghost" id="edCancel">Annuler</button></div>
     </div>
     <div class="grid">
@@ -207,6 +207,7 @@ async function elevations(pts,el="status"){
   for(let k=0;k<mb.length;k+=6)await Promise.all(mb.slice(k,k+6).map(omBatch));
   return out;
 }
+function cumUp(cs){let g=0,ref=null;for(const c of cs){const z=c[2];if(z==null)continue;if(ref==null){ref=z;continue;}if(z>ref+0.5){g+=z-ref;ref=z;}else if(z<ref-0.5)ref=z;}return Math.round(g);}
 function gainOf(cs){let g=0,ref=cs[0]?.[2]??0;for(const c of cs){const z=c[2];if(z==null)continue;if(z>ref+2){g+=z-ref;ref=z;}else if(z<ref-2)ref=z;}return Math.round(g);}
 
 /* ---------- recherche des côtes dans la zone visible ---------- */
@@ -324,7 +325,7 @@ async function reliefScan(b,big){
     const dn=[];c=[i,j];while((c=step(c[0],c[1],false))&&dn.length<200&&!dn.some(q=>q[0]===c[0]&&q[1]===c[1]))dn.push(c);
     const path=[...dn.reverse(),...up];if(path.some(q=>used.has(key(q[0],q[1]))&&!(q[0]===i&&q[1]===j)))continue;
     path.forEach(([a,c])=>{for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++)used.add(key(a+u,c+v));});
-    const coords=path.map(([a,c])=>[...P(a,c),Z(a,c)]);const gain=Math.round(coords[coords.length-1][2]-coords[0][2]),len=Math.round(kmOf(coords)*1000);
+    const coords=path.map(([a,c])=>[...P(a,c),Z(a,c)]);const gain=cumUp(coords),len=Math.round(kmOf(coords)*1000);
     if(gain<(big?8:5)||len<30)continue;
     const cl={coords,gain,len,grade:gain/len,relief:true};cl.acc=classify(cl,Lc);out.push(cl);if(out.length>=80)break;}
   return out;}
@@ -349,8 +350,8 @@ async function pickPoint(ll){PICKPTS.push([ll.lng,ll.lat]);L.circleMarker(ll,{ra
   setMode(null);const [a,b]=PICKPTS;const len=dist(a,b),n=Math.max(2,Math.round(len/10));
   const line=[];for(let i=0;i<=n;i++)line.push([a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n]);
   status("Calcul du dénivelé…");const z=await elevations(line);const coords=line.map((p,i)=>[p[0],p[1],z[i]]);
-  const gain=Math.round((z[z.length-1]??0)-(z[0]??0));routeLayer.clearLayers();
-  if(!(gain>0)){status(`Le haut semble plus bas que le bas (${gain} m) : recommence en touchant d'abord le bas.`,undefined,true);return;}
+  const gain=cumUp(line.map((p,i)=>[p[0],p[1],z[i]]));routeLayer.clearLayers();
+  if(!(gain>0)){status(`Pas de D+ entre ces deux points : recommence en touchant d'abord le bas.`,undefined,true);return;}
   const name=prompt("Nom de cette côte ?",`Côte ${FAV.length+1}`)||`Côte ${FAV.length+1}`;
   const c={name,coords,gain,len:Math.round(len),grade:gain/len};FAV.push(c);LS.set("mine",FAV);drawFav();selectSpot({...c,fav:true});
   status(`${name} ajoutée : +${gain} m sur ${Math.round(len)} m.`);}
@@ -365,7 +366,7 @@ function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
   showSpot();$("spotCard").hidden=false;$("btnClear").hidden=false;setTimeout(()=>$("spotCard").scrollIntoView({behavior:"smooth",block:"start"}),50);}
 function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":(c.steps?"Escaliers":"Côte")+(c.route?" · parcours balisé":""));$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
-  $("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
+  if(c.coords.every(p=>p[2]!=null)){const g=cumUp(c.coords);if(g>0){c.gain=g;c.grade=g/c.len;}}$("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
   $("tgtDp").value=LS.get("tgt",300);$("maxKm").value=LS.get("maxkm","");}
 $("tgtDp").addEventListener("input",()=>LS.set("tgt",+$("tgtDp").value||0));$("maxKm").addEventListener("input",()=>LS.set("maxkm",$("maxKm").value));
 
@@ -437,7 +438,7 @@ function drawEd(){if(!ED)return;const {full,d,i0,i1}=ED,T=d[d.length-1]||1,zs=fu
   const selPts=full.slice(i0,i1+1).map((c,k)=>`${X(i0+k).toFixed(1)},${Y(i0+k).toFixed(1)}`).join(" ");
   const h=(i,lab)=>`<line x1="${X(i)}" x2="${X(i)}" y1="0" y2="150" stroke="#13202b" stroke-width="1.5"/><circle cx="${X(i)}" cy="${Y(i)}" r="6" fill="#fff" stroke="#c8102e" stroke-width="3"/><text x="${Math.min(285,Math.max(2,X(i)-8))}" y="12" font-size="10" fill="#5b6873">${lab}</text>`;
   $("edSvg").innerHTML=`<polyline points="0,150 ${all} 300,150" fill="#9aa5ad33" stroke="#9aa5ad" stroke-width="1.2"/><polyline points="${X(i0)},150 ${selPts} ${X(i1)},150" fill="#ff5a1f55" stroke="#ff5a1f" stroke-width="2"/>${h(i0,"bas")}${h(i1,"haut")}<text x="2" y="148" font-size="9" fill="#5b6873">${nf(mn)} m</text><text x="2" y="24" font-size="9" fill="#5b6873">${nf(mx)} m</text>`;
-  const gain=Math.round((zs[i1]-zs[i0])),len=Math.round(d[i1]-d[i0]);
+  const gain=cumUp(full.slice(i0,i1+1)),len=Math.round(d[i1]-d[i0]);
   $("eGain").textContent=(gain>=0?"+":"")+gain+" m";$("eLen").textContent=len+" m";$("eGrade").textContent=nf(len?gain/len*100:0)+" %";
   edLayer.clearLayers();L.polyline(full.map(p=>[p[1],p[0]]),{color:"#5b6873",weight:3,dashArray:"3 6"}).addTo(edLayer);
   L.polyline(full.slice(i0,i1+1).map(p=>[p[1],p[0]]),{color:"#c8102e",weight:8}).addTo(edLayer);}
@@ -449,8 +450,8 @@ $("edSvg").addEventListener("pointerup",()=>{edDrag=null;});
 function edMove(ev){const i=edIdx(ev);if(edDrag==="i0")ED.i0=Math.min(i,ED.i1-1);else ED.i1=Math.max(i,ED.i0+1);cancelAnimationFrame(edRaf);edRaf=requestAnimationFrame(drawEd);}
 function closeEd(){ED=null;edLayer.clearLayers();$("editor").hidden=true;$("btnEdit").hidden=false;}
 $("edCancel").onclick=closeEd;
-$("edSave").onclick=()=>{if(!ED)return;const {full,d,i0,i1}=ED;const gain=Math.round((full[i1][2]??0)-(full[i0][2]??0));
-  if(gain<=0){status("Le haut doit être plus haut que le bas : déplace les poignées.","spotStatus",true);return;}
+$("edSave").onclick=()=>{if(!ED)return;const {full,d,i0,i1}=ED;const gain=cumUp(full.slice(i0,i1+1));
+  if(gain<=0){status("Pas de D+ sur ce passage : déplace les poignées.","spotStatus",true);return;}
   const oldKey=favKey(SEL),coords=full.slice(i0,i1+1),len=Math.round(d[i1]-d[i0]);
   Object.assign(SEL,{coords,gain,len,grade:gain/len});
   const k=FAV.findIndex(f=>favKey(f)===oldKey);if(k>=0){FAV[k]={...FAV[k],coords,gain,len,grade:gain/len};LS.set("mine",FAV);drawFav();}
