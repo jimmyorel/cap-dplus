@@ -45,7 +45,7 @@ header button,header button.ghost{background:transparent;border:1px solid #fffff
 #sheet .grab::before{content:"";width:44px;height:5px;border-radius:3px;background:var(--mut);opacity:.5}
 #sheet.min{max-height:calc(92px + env(safe-area-inset-bottom));overflow:hidden}
 #sheet.min .grab::after{content:"Toucher pour agrandir";font-size:12px;color:var(--mut);margin-left:10px}
-.pickbar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:501;display:flex;gap:6px;align-items:center;background:var(--night);color:#fff;padding:6px 6px 6px 14px;border-radius:99px;box-shadow:0 4px 14px #0005;white-space:nowrap;font-weight:600;font-size:15px}
+.pickbar{position:absolute;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:501;display:flex;gap:6px;align-items:center;background:var(--night);color:#fff;padding:6px 6px 6px 14px;border-radius:99px;box-shadow:0 4px 14px #0005;white-space:nowrap;font-weight:600;font-size:15px}
 .pickbar button{min-height:38px;padding:4px 12px;border-radius:99px}
 #sheet section{display:flex;flex-direction:column;gap:10px;max-width:760px;margin:0 auto}
 .from{background:var(--bg);border-radius:10px;padding:8px 10px;font-size:14.5px;display:flex;justify-content:space-between;gap:8px;align-items:center}
@@ -274,6 +274,11 @@ function mergeClimbs(list){let L=list.map(c=>({...c,coords:c.coords.slice()}));l
       const top=A.coords[A.coords.length-1],bot=B.coords[0];if(dist(top,bot)>60)continue;if((bot[2]??0)<(top[2]??0)-5)continue;if((B.coords[B.coords.length-1][2]??0)<=(top[2]??0))continue;
       const coords=[...A.coords,...B.coords];const gain=cumUp(coords),len=Math.round(kmOf(coords)*1000);
       L[i]={...A,coords,gain,len,grade:gain/len,steps:A.steps||B.steps,route:A.route||B.route,merged:true};L.splice(j,1);changed=true;}}
+  // côte qui rejoint une autre en cours de montée : on la prolonge jusqu'au sommet de l'autre
+  for(const A of L){for(let pass=0;pass<4;pass++){const top=A.coords[A.coords.length-1];let best=null;
+    for(const B of L){if(B===A)continue;const n=B.coords.length;for(let k=0;k<n-1;k++){if(dist(top,B.coords[k])<=20&&(B.coords[n-1][2]??0)>(top[2]??0)+1){if(!best||k<best.k)best={B,k};break;}}}
+    if(!best)break;A.coords=[...A.coords,...best.B.coords.slice(best.k+1)];A.joined=true;A.route=A.route||best.B.route;}
+    const g=cumUp(A.coords),l=Math.round(kmOf(A.coords)*1000);A.gain=g;A.len=l;A.grade=g/l;}
   return L.sort((a,b)=>(b.route-a.route)||(b.gain-a.gain));}
 const colorOf=c=>c.fav?"#c8102e":c.steps?"#7a3fd0":c.grade>0.10?"#d62828":c.grade>=0.06?"#ff7a1a":"#f2b705";
 $("btnScan").onclick=async()=>{
@@ -313,8 +318,8 @@ $("btnScan").onclick=async()=>{
 function drawSpots(){spotsLayer.clearLayers();
   SPOTS.forEach((c,i)=>{if(c.relief&&c.acc!=="ok"&&!$("optAll").checked)return;if($("optRoute").checked&&!c.route)return;const ll=c.coords.map(p=>[p[1],p[0]]);
     L.polyline(ll,{color:"#fff",weight:9,opacity:.8}).addTo(spotsLayer);
-    const pl=L.polyline(ll,{color:colorOf(c),weight:6,dashArray:c.relief?"8 6":null,opacity:c.acc&&c.acc!=="ok"?.55:1}).addTo(spotsLayer);pl.on("click",()=>selectSpot(c));
-    L.polyline(ll,{opacity:0,weight:24}).addTo(spotsLayer).on("click",()=>selectSpot(c));
+    const pl=L.polyline(ll,{color:colorOf(c),weight:6,dashArray:c.relief?"8 6":null,opacity:c.acc&&c.acc!=="ok"?.55:1}).addTo(spotsLayer);pl.on("click",()=>{if(!MODE)selectSpot(c);});
+    L.polyline(ll,{opacity:0,weight:24}).addTo(spotsLayer).on("click",()=>{if(!MODE)selectSpot(c);});
     L.circleMarker(ll[ll.length-1],{radius:c.route?6:3,color:colorOf(c),fillColor:c.route?"#fff":colorOf(c),weight:c.route?3:1,fillOpacity:1}).addTo(spotsLayer);});}
 
 $("optRelief").checked=LS.get("optRelief2",false);$("optRoute").checked=LS.get("optRoute",false);
@@ -383,8 +388,8 @@ function favKey(c){const a=c.coords[0],b=c.coords[c.coords.length-1];return a[0]
 function isFav(c){return FAV.some(f=>favKey(f)===favKey(c));}
 function drawFav(){favLayer.clearLayers();
   FAV.forEach(c=>{const ll=c.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#fff",weight:11,opacity:.8}).addTo(favLayer);
-    L.polyline(ll,{color:"#c8102e",weight:7}).addTo(favLayer).on("click",()=>selectSpot({...c,fav:true}));
-    L.polyline(ll,{opacity:0,weight:24}).addTo(favLayer).on("click",()=>selectSpot({...c,fav:true}));});
+    L.polyline(ll,{color:"#c8102e",weight:7}).addTo(favLayer).on("click",()=>{if(!MODE)selectSpot({...c,fav:true});});
+    L.polyline(ll,{opacity:0,weight:24}).addTo(favLayer).on("click",()=>{if(!MODE)selectSpot({...c,fav:true});});});
   $("favList").innerHTML=FAV.map((c,i)=>`<div class="item" data-f="${i}"><div><b>${esc(c.name)}</b><div class="k">+${c.gain} m sur ${c.len} m · ${nf(c.grade*100)} %</div></div><button class="ghost" data-del="${i}" aria-label="Supprimer ${esc(c.name)}">Supprimer</button></div>`).join("")||`<p class="note">Aucun favori pour l'instant.</p>`;}
 $("favList").addEventListener("click",e=>{const d=e.target.closest("[data-del]");if(d){FAV.splice(+d.dataset.del,1);LS.set("mine",FAV);drawFav();e.stopPropagation();return;}
   const it=e.target.closest("[data-f]");if(!it)return;const c=FAV[+it.dataset.f];selectSpot({...c,fav:true});map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,60],paddingBottomRight:[30,sheetPad()],maxZoom:17});});
