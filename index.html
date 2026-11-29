@@ -55,6 +55,12 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--up);outline-off
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
 .legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:5px;vertical-align:3px}
 svg.prof{width:100%;height:70px}
+#edSvg{width:100%;height:150px;touch-action:none;background:var(--bg);border-radius:10px;cursor:ew-resize}
+#v3d{position:fixed;inset:0;z-index:2000;background:#000;display:flex;flex-direction:column}
+#v3d .bar{display:flex;gap:8px;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--night);color:#fff;flex-wrap:wrap}
+#v3d .bar label{color:#cfd8dc;display:flex;align-items:center;gap:8px;font-size:14px}
+#v3d .bar input{width:120px;min-height:auto;margin:0}
+#v3dMap{flex:1}
 dialog{border:0;border-radius:14px;padding:18px;max-width:440px;width:calc(100% - 32px);background:var(--card);color:var(--ink)}
 dialog::backdrop{background:#0008}
 a{color:var(--down)}
@@ -65,7 +71,7 @@ a{color:var(--down)}
 <div class="mapwrap">
   <div id="map" role="region" aria-label="Carte"></div>
   <div class="pick" id="pickTxt" hidden></div>
-  <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btnClear" hidden>✕ Effacer la sélection</button></div>
+  <div class="over"><button id="btnScan">Chercher le D+ ici</button><button class="ghost" id="btn3d">3D</button><button class="ghost" id="btnClear" hidden>✕ Effacer la sélection</button></div>
 </div>
 <main>
   <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span></div>
@@ -75,6 +81,13 @@ a{color:var(--down)}
     <div class="row" style="justify-content:space-between"><h2 id="spotTitle">Côte</h2><div class="row"><button class="ghost" id="btnFav">☆ Favori</button><button class="ghost" id="btnClose" aria-label="Fermer la fiche">✕</button></div></div>
     <div class="kpis"><div class="kpi"><b id="kGain">–</b><span>D+ par montée</span></div><div class="kpi"><b id="kLen">–</b><span>longueur</span></div><div class="kpi"><b id="kGrade">–</b><span>pente moyenne</span></div></div>
     <div id="spotProf"></div>
+    <button class="ghost" id="btnEdit">Ajuster le segment (raccourcir / allonger)</button>
+    <div id="editor" hidden>
+      <p class="note">Le profil montre 200 m avant et après le segment, dans son prolongement (en ligne droite). Fais glisser les deux poignées pour choisir le début et la fin.</p>
+      <svg id="edSvg" viewBox="0 0 300 150" preserveAspectRatio="none" role="img" aria-label="Profil réglable du segment"></svg>
+      <div class="kpis" style="margin-top:8px"><div class="kpi"><b id="eGain">–</b><span>D+ (bas → haut)</span></div><div class="kpi"><b id="eLen">–</b><span>longueur</span></div><div class="kpi"><b id="eGrade">–</b><span>pente</span></div></div>
+      <div class="row" style="margin-top:8px"><button id="edSave">Enregistrer</button><button class="ghost" id="edCancel">Annuler</button></div>
+    </div>
     <div class="grid">
       <label>D+ visé pour la séance (m)<input id="tgtDp" type="number" inputmode="numeric" step="10"></label>
       <label>Distance max (km, facultatif)<input id="maxKm" type="number" inputmode="decimal" step="0.5" placeholder="sans limite"></label>
@@ -274,7 +287,7 @@ function prof(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)ret
   let d=[0],t=0;for(let i=1;i<cs.length;i++){t+=dist(cs[i-1],cs[i]);d.push(t);}if(!t)return "";
   const pts=cs.map((c,i)=>`${(d[i]/t*300).toFixed(1)},${(66-((c[2]??mn)-mn)/((mx-mn)||1)*58).toFixed(1)}`).join(" ");
   return `<svg class="prof" viewBox="0 0 300 70" preserveAspectRatio="none" aria-label="Profil : de ${nf(mn)} à ${nf(mx)} m"><polyline points="0,70 ${pts} 300,70" fill="#ff5a1f33" stroke="#ff5a1f" stroke-width="1.5"/></svg><div class="note">${nf(mn)} m → ${nf(mx)} m</div>`;}
-function selectSpot(c){SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
+function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
   showSpot();$("spotCard").hidden=false;$("btnClear").hidden=false;setTimeout(()=>$("spotCard").scrollIntoView({behavior:"smooth",block:"start"}),50);}
@@ -317,7 +330,7 @@ async function buildRoute(withReps){
     status(withReps?`${reps} montées-descentes de la côte. Durée estimée : ${fmtMin(dur)}.`+(ROUTE.dp<(+$("tgtDp").value||0)*0.9?" Distance max atteinte avant le D+ visé.":""):"Itinéraire jusqu'à la côte, montée comprise.","spotStatus");
   }catch(e){status(e.message||"Erreur","spotStatus",true);}
   $("btnSession").disabled=$("btnGoTo").disabled=false;}
-function clearSel(){SEL=null;ROUTE=null;routeLayer.clearLayers();$("spotCard").hidden=true;$("routeBox").hidden=true;$("btnClear").hidden=true;window.scrollTo({top:0,behavior:"smooth"});}
+function clearSel(){if(ED)closeEd();SEL=null;ROUTE=null;routeLayer.clearLayers();$("spotCard").hidden=true;$("routeBox").hidden=true;$("btnClear").hidden=true;window.scrollTo({top:0,behavior:"smooth"});}
 $("btnClear").onclick=clearSel;$("btnClose").onclick=clearSel;
 $("btnSession").onclick=()=>buildRoute(true);$("btnGoTo").onclick=()=>buildRoute(false);
 
@@ -329,6 +342,68 @@ $("btnGpx").onclick=async()=>{if(!ROUTE)return;const d=new Date().toISOString().
   if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:name});return;}catch(e){if(e.name==="AbortError")return;}}
   const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=file.name;document.body.appendChild(a);a.click();a.remove();
   status("GPX téléchargé : ouvre-le avec l'app Suunto (carte > + > importer).","spotStatus");};
+
+/* ---------- éditeur de segment ---------- */
+let ED=null;const edLayer=L.layerGroup().addTo(map);
+function extend(p,q,meters,step){ // points au-delà de p, dans la direction q→p
+  const mx=111320*Math.cos(p[1]*rad),my=110540;let vx=(p[0]-q[0])*mx,vy=(p[1]-q[1])*my;const n=Math.hypot(vx,vy)||1;vx/=n;vy/=n;
+  const out=[];for(let k=1;k<=Math.round(meters/step);k++)out.push([p[0]+vx*k*step/mx,p[1]+vy*k*step/my]);return out;}
+$("btnEdit").onclick=async()=>{if(!SEL)return;const cs=SEL.coords;if(cs.length<2)return;
+  $("btnEdit").disabled=true;status("Profil autour du segment…","spotStatus");
+  try{const before=extend(cs[0],cs[1],200,10).reverse(),after=extend(cs[cs.length-1],cs[cs.length-2],200,10);
+    const ext=[...before,...after],z=await elevations(ext,"spotStatus");
+    const full=[...before.map((p,i)=>[p[0],p[1],z[i]]),...cs.map(c=>[c[0],c[1],c[2]]),...after.map((p,i)=>[p[0],p[1],z[before.length+i]])];
+    const miss=full.map((c,i)=>c[2]==null?i:-1).filter(i=>i>=0);if(miss.length){const z2=await elevations(miss.map(i=>full[i]),"spotStatus");miss.forEach((i,k)=>full[i][2]=z2[k]);}
+    const d=[0];for(let i=1;i<full.length;i++)d.push(d[i-1]+dist(full[i-1],full[i]));
+    ED={full,d,i0:before.length,i1:before.length+cs.length-1};$("editor").hidden=false;$("btnEdit").hidden=true;status("","spotStatus");drawEd();
+  }catch(e){status("Profil impossible : "+e.message,"spotStatus",true);}
+  $("btnEdit").disabled=false;};
+function drawEd(){if(!ED)return;const {full,d,i0,i1}=ED,T=d[d.length-1]||1,zs=full.map(c=>c[2]??0),mn=Math.min(...zs),mx=Math.max(...zs),rg=(mx-mn)||1;
+  const X=i=>d[i]/T*300,Y=i=>140-(zs[i]-mn)/rg*120;
+  const all=full.map((c,i)=>`${X(i).toFixed(1)},${Y(i).toFixed(1)}`).join(" ");
+  const selPts=full.slice(i0,i1+1).map((c,k)=>`${X(i0+k).toFixed(1)},${Y(i0+k).toFixed(1)}`).join(" ");
+  const h=(i,lab)=>`<line x1="${X(i)}" x2="${X(i)}" y1="0" y2="150" stroke="#13202b" stroke-width="1.5"/><circle cx="${X(i)}" cy="${Y(i)}" r="6" fill="#fff" stroke="#c8102e" stroke-width="3"/><text x="${Math.min(285,Math.max(2,X(i)-8))}" y="12" font-size="10" fill="#5b6873">${lab}</text>`;
+  $("edSvg").innerHTML=`<polyline points="0,150 ${all} 300,150" fill="#9aa5ad33" stroke="#9aa5ad" stroke-width="1.2"/><polyline points="${X(i0)},150 ${selPts} ${X(i1)},150" fill="#ff5a1f55" stroke="#ff5a1f" stroke-width="2"/>${h(i0,"bas")}${h(i1,"haut")}<text x="2" y="148" font-size="9" fill="#5b6873">${nf(mn)} m</text><text x="2" y="24" font-size="9" fill="#5b6873">${nf(mx)} m</text>`;
+  const gain=Math.round((zs[i1]-zs[i0])),len=Math.round(d[i1]-d[i0]);
+  $("eGain").textContent=(gain>=0?"+":"")+gain+" m";$("eLen").textContent=len+" m";$("eGrade").textContent=nf(len?gain/len*100:0)+" %";
+  edLayer.clearLayers();L.polyline(full.map(p=>[p[1],p[0]]),{color:"#5b6873",weight:3,dashArray:"3 6"}).addTo(edLayer);
+  L.polyline(full.slice(i0,i1+1).map(p=>[p[1],p[0]]),{color:"#c8102e",weight:8}).addTo(edLayer);}
+let edDrag=null,edRaf=0;
+function edIdx(ev){const r=$("edSvg").getBoundingClientRect(),x=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width))*ED.d[ED.d.length-1];let best=0;ED.d.forEach((v,i)=>{if(Math.abs(v-x)<Math.abs(ED.d[best]-x))best=i;});return best;}
+$("edSvg").addEventListener("pointerdown",ev=>{if(!ED)return;const i=edIdx(ev);edDrag=Math.abs(i-ED.i0)<=Math.abs(i-ED.i1)?"i0":"i1";$("edSvg").setPointerCapture(ev.pointerId);edMove(ev);});
+$("edSvg").addEventListener("pointermove",ev=>{if(edDrag)edMove(ev);});
+$("edSvg").addEventListener("pointerup",()=>{edDrag=null;});
+function edMove(ev){const i=edIdx(ev);if(edDrag==="i0")ED.i0=Math.min(i,ED.i1-1);else ED.i1=Math.max(i,ED.i0+1);cancelAnimationFrame(edRaf);edRaf=requestAnimationFrame(drawEd);}
+function closeEd(){ED=null;edLayer.clearLayers();$("editor").hidden=true;$("btnEdit").hidden=false;}
+$("edCancel").onclick=closeEd;
+$("edSave").onclick=()=>{if(!ED)return;const {full,d,i0,i1}=ED;const gain=Math.round((full[i1][2]??0)-(full[i0][2]??0));
+  if(gain<=0){status("Le haut doit être plus haut que le bas : déplace les poignées.","spotStatus",true);return;}
+  const oldKey=favKey(SEL),coords=full.slice(i0,i1+1),len=Math.round(d[i1]-d[i0]);
+  Object.assign(SEL,{coords,gain,len,grade:gain/len});
+  const k=FAV.findIndex(f=>favKey(f)===oldKey);if(k>=0){FAV[k]={...FAV[k],coords,gain,len,grade:gain/len};LS.set("mine",FAV);drawFav();}
+  closeEd();routeLayer.clearLayers();L.polyline(coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);showSpot();
+  status(k>=0?"Favori mis à jour.":"Segment ajusté. Touche « ☆ Favori » pour le garder.","spotStatus");};
+
+/* ---------- vue 3D (MapLibre + relief Terrain Tiles) ---------- */
+function loadML(){if(window.maplibregl)return Promise.resolve();return new Promise((ok,ko)=>{const l=document.createElement("link");l.rel="stylesheet";l.href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css";document.head.appendChild(l);
+  const sc=document.createElement("script");sc.src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";sc.onload=ok;sc.onerror=()=>ko(new Error("Chargement de la 3D impossible"));document.head.appendChild(sc);});}
+$("btn3d").onclick=async()=>{try{status("Chargement de la 3D…");await loadML();}catch(e){status(e.message,undefined,true);return;}status("");
+  const wrap=document.createElement("div");wrap.id="v3d";wrap.innerHTML=`<div class="bar"><button id="v3dClose">✕ Fermer</button><label>Relief ×<input type="range" id="v3dEx" min="1" max="10" step="0.5" value="5"><span id="v3dExV">5</span></label></div><div id="v3dMap"></div>`;document.body.appendChild(wrap);
+  const dem={type:"raster-dem",tiles:["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],encoding:"terrarium",tileSize:256,maxzoom:15,attribution:"Terrain Tiles (Mapzen/AWS)"};
+  const c=map.getCenter();
+  const m=new maplibregl.Map({container:"v3dMap",center:[c.lng,c.lat],zoom:Math.max(12,map.getZoom()-0.5),pitch:65,bearing:-20,maxPitch:80,
+    style:{version:8,sources:{osm:{type:"raster",tiles:["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],tileSize:256,maxzoom:19,attribution:"© OpenStreetMap"},dem,dem2:{...dem}},
+      layers:[{id:"osm",type:"raster",source:"osm"},{id:"hs",type:"hillshade",source:"dem2",paint:{"hillshade-exaggeration":0.5}}],terrain:{source:"dem",exaggeration:5}}});
+  m.addControl(new maplibregl.NavigationControl({visualizePitch:true}));
+  m.on("load",()=>{const F=(cs,props)=>({type:"Feature",properties:props,geometry:{type:"LineString",coordinates:cs.map(p=>[p[0],p[1]])}});
+    const feats=[...SPOTS.map(s=>F(s.coords,{c:colorOf(s),w:5})),...FAV.map(f=>F(f.coords,{c:"#c8102e",w:7}))];
+    if(ROUTE)feats.push(F(ROUTE.coords,{c:"#2f86b8",w:4}));if(SEL)feats.push(F(SEL.coords,{c:"#13202b",w:3}));
+    m.addSource("lines",{type:"geojson",data:{type:"FeatureCollection",features:feats}});
+    m.addLayer({id:"lines-casing",type:"line",source:"lines",paint:{"line-color":"#fff","line-width":["+",["get","w"],3]},layout:{"line-cap":"round","line-join":"round"}});
+    m.addLayer({id:"lines",type:"line",source:"lines",paint:{"line-color":["get","c"],"line-width":["get","w"]},layout:{"line-cap":"round","line-join":"round"}});
+    if(start)new maplibregl.Marker().setLngLat([start.lon,start.lat]).addTo(m);});
+  $("v3dEx").oninput=e=>{const v=+e.target.value;$("v3dExV").textContent=v;m.setTerrain({source:"dem",exaggeration:v});};
+  $("v3dClose").onclick=()=>{m.remove();wrap.remove();};};
 
 drawFav();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
