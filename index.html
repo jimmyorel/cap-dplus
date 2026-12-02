@@ -274,13 +274,20 @@ async function elevations(pts,el="status"){
   return out;
 }
 function cumUp(cs){let g=0,ref=null;for(const c of cs){const z=c[2];if(z==null)continue;if(ref==null){ref=z;continue;}if(z>ref+0.5){g+=z-ref;ref=z;}else if(z<ref-0.5)ref=z;}return Math.round(g);}
-function gainOf(cs){let g=0,ref=cs[0]?.[2]??0;for(const c of cs){const z=c[2];if(z==null)continue;if(z>ref+2){g+=z-ref;ref=z;}else if(z<ref-2)ref=z;}return Math.round(g);}
+function deDip(cs){ // creux courts (passage sous/sur un pont) : on lisse entre les deux bords
+  const z=cs.map(c=>c[2]),n=cs.length;const d=[0];for(let i=1;i<n;i++)d.push(d[i-1]+dist(cs[i-1],cs[i]));
+  for(let i=0;i<n-2;i++){if(z[i]==null)continue;for(let j=i+2;j<n&&d[j]-d[i]<=70;j++){if(z[j]==null||Math.abs(z[j]-z[i])>2)continue;
+      let mn=Infinity;for(let k=i+1;k<j;k++)if(z[k]!=null)mn=Math.min(mn,z[k]);
+      if(mn<Math.min(z[i],z[j])-4){for(let k=i+1;k<j;k++)z[k]=z[i]+(z[j]-z[i])*(d[k]-d[i])/((d[j]-d[i])||1);i=j-1;break;}}}
+  return cs.map((c,i)=>[c[0],c[1],z[i]]);}
+function gainOf(cs0){const cs=deDip(cs0);let g=0,ref=cs[0]?.[2]??0;for(const c of cs){const z=c[2];if(z==null)continue;if(z>ref+2){g+=z-ref;ref=z;}else if(z<ref-2)ref=z;}return Math.round(g);}
 
 /* ---------- recherche des côtes dans la zone visible ---------- */
 let SPOTS=[],SEL=null;
 function findClimbs(nodes,edges,opt){
   const minG=0.015;
   for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(a.z==null||b.z==null||e.len<1)continue;const dz=b.z-a.z;
+    if(!e.st&&Math.abs(dz)/e.len>0.35)continue; // pente impossible sur un chemin : talus, mur ou erreur d'altitude
     if(dz>0&&(dz/e.len>=minG||e.st))b.inE.push({from:a,len:e.len,dz,st:e.st,rt:e.rt});else if(dz<0&&(-dz/e.len>=minG||e.st))a.inE.push({from:b,len:e.len,dz:-dz,st:e.st,rt:e.rt});}
   const ord=[...nodes.values()].filter(n=>n.z!=null).sort((a,b)=>a.z-b.z);
   for(const n of ord){n.g=0;n.d=0;n.p=null;n.s=false;n.rl=0;for(const e of n.inE){const f=e.from;if(f.g==null)continue;const g=f.g+e.dz,d=f.d+e.len;
@@ -321,9 +328,11 @@ async function scanClimbs(b,el="status"){
   ways.forEach(w=>w.nodes.forEach((id,i)=>use.set(id,(use.get(id)||0)+(i===0||i===w.nodes.length-1?2:1))));
   const nodes=new Map(),edges=[];
   const RW=new Set();(j.elements||[]).filter(e=>e.type==="relation").forEach(r=>(r.members||[]).forEach(m=>{if(m.type==="way")RW.add(m.ref);}));
-  for(const w of ways){const st=w.tags&&w.tags.highway==="steps",rt=RW.has(w.id);let prev=null,acc=0,last=null;
+  for(const w of ways){const t=w.tags||{},st=t.highway==="steps",rt=RW.has(w.id);let prev=null,acc=0,last=null;
+    // pont, passerelle, tunnel : l'altitude IGN est celle du sol, pas du tablier -> on ne garde que les deux extrémités
+    const br=(t.bridge&&t.bridge!=="no")||(t.tunnel&&t.tunnel!=="no")||t.covered==="yes"||t.man_made==="bridge"||(t.layer&&t.layer!=="0");
     w.geometry.forEach((g,i)=>{const id=w.nodes[i],pt=[g.lon,g.lat];if(last)acc+=dist(last,pt);last=pt;
-      const keep=prev==null||i===w.nodes.length-1||use.get(id)>1||acc>=step||st;if(!keep)return;
+      const keep=prev==null||i===w.nodes.length-1||(!br&&(use.get(id)>1||acc>=step||st));if(!keep)return;
       if(!nodes.has(id))nodes.set(id,{id,lon:g.lon,lat:g.lat,z:null,inE:[]});
       if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st,rt});prev=id;acc=0;});}
   if(!nodes.size)throw new Error("Aucun chemin cartographié dans cette zone.");
@@ -332,7 +341,7 @@ async function scanClimbs(b,el="status"){
   if(arr.every(n=>n.z==null))throw new Error("Service d'altitude injoignable, réessaie plus tard.");
   return {big,list:mergeClimbs(findClimbs(nodes,edges,{minGain:big?6:4,minLen:20,maxLen:4000,max:big?90:70})).filter(c=>c.gain>=(big?8:5)).slice(0,big?60:40)};}
 /* ---------- mémoire des zones déjà explorées ---------- */
-let ZC=LS.get("zones",[]);const ZTTL=90*864e5;
+let ZC=LS.get("zones",[]).filter(z=>z.v===2);const ZTTL=90*864e5;
 const bbArr=b=>[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
 const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route});
 const inBox=(p,a)=>p[0]>=a[0]&&p[0]<=a[2]&&p[1]>=a[1]&&p[1]<=a[3];
@@ -341,7 +350,7 @@ function saveZones(){let tries=0;while(tries++<50){try{localStorage.setItem("cap
 async function cachedScan(b,el,force){const a=bbArr(b),z=force?null:zoneFor(a);
   if(z)return {big:z.big,list:z.list.filter(c=>c.coords.some(p=>inBox(p,a))),cached:z};
   const res=await scanClimbs(b,el);
-  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
+  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({v:2,b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
   return res;}
 function memorySpots(){const out=[];ZC.filter(z=>Date.now()-z.t<ZTTL).forEach(z=>z.list.forEach(c=>{if(!out.some(o=>dist(o.coords[0],c.coords[0])<25&&dist(o.coords[o.coords.length-1],c.coords[c.coords.length-1])<25))out.push(c);}));return out;}
 function updZoneInfo(){const n=ZC.length;$("zoneInfo").textContent=n?`${n} zone${n>1?"s":""} en mémoire (${memorySpots().length} côtes).`:"Aucune zone en mémoire.";}
