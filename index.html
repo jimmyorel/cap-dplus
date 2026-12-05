@@ -315,13 +315,20 @@ function mergeClimbs(list){let L=list.map(c=>({...c,coords:c.coords.slice()}));l
     const g=cumUp(A.coords),l=Math.round(kmOf(A.coords)*1000);A.gain=g;A.len=l;A.grade=g/l;}
   return L.sort((a,b)=>(b.route-a.route)||(b.gain-a.gain));}
 const colorOf=c=>c.fav?"#c8102e":c.steps?"#7a3fd0":c.grade>0.10?"#d62828":c.grade>=0.06?"#ff7a1a":"#f2b705";
+// OpenStreetMap (Overpass) : serveurs publics souvent saturés -> nouvel essai automatique, puis serveurs miroirs
+const OVERPASS=["https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+async function overpass(q,el){let last=null;
+  for(let k=0;k<5;k++){const url=OVERPASS[k%OVERPASS.length];
+    try{const r=await fetch(url,{method:"POST",body:"data="+encodeURIComponent(q)});if(r.ok)return r;last=r;}catch(e){last={ok:false,status:"réseau"};}
+    if(el)status(`OpenStreetMap occupé (${last.status}), nouvel essai ${k+2}/5…`,el);await new Promise(res=>setTimeout(res,1500*(k+1)));}
+  return last;}
 async function scanClimbs(b,el="status"){
   const diag=dist([b.getWest(),b.getSouth()],[b.getEast(),b.getNorth()]),big=diag>7000,step=big?50:25;
   status(big?"Chemins OpenStreetMap… (grande zone, 1 à 2 minutes)":"Chemins OpenStreetMap…",el);
   const bb=`${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
   const hw=big?"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|tertiary":"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary";
   const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"](${bb});way["highway"]["golf"](${bb}););out geom;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
-  const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)});
+  const r=await overpass(q,el);
   if(!r.ok)throw new Error("OpenStreetMap est saturé ("+r.status+"), réessaie dans une minute.");
   const j=await r.json();
   const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes),use=new Map();
@@ -400,7 +407,7 @@ async function landClasses(b){
   const A=`["leisure"~"^(park|golf_course|recreation_ground|nature_reserve|common|dog_park|garden)$"]`,G=`["landuse"~"^(grass|meadow|recreation_ground|forest|village_green)$"]`,N=`["natural"~"^(wood|heath|scrub|grassland)$"]`,S=`["man_made"="spoil_heap"]`;
   const H=`["landuse"~"^(railway|industrial|construction|military|landfill|quarry)$"]`,W=`["natural"="water"]`;
   const q=`[out:json][timeout:60];(${[A,G,N,S].map(t=>`way${t}(${bb});relation${t}(${bb});`).join("")}${[H,W].map(t=>`way${t}(${bb});relation${t}(${bb});`).join("")}way["railway"~"^(rail|light_rail|subway|tram)$"](${bb});way["highway"~"^(motorway|trunk|motorway_link|trunk_link)$"](${bb}););out geom;`;
-  const r=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",body:"data="+encodeURIComponent(q)});if(!r.ok)throw new Error("OpenStreetMap saturé ("+r.status+")");
+  const r=await overpass(q,el);if(!r.ok)throw new Error("OpenStreetMap saturé ("+r.status+")");
   const j=await r.json(),acc=[],hard=[],lines=[];
   for(const el of j.elements||[]){const t=el.tags||{};
     if((t.railway||/^(motorway|trunk)/.test(t.highway||""))&&el.type==="way"){const g=el.geometry.map(p=>[p.lon,p.lat]);lines.push({g,bb:bboxOf(g)});continue;}
