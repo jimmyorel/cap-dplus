@@ -161,6 +161,7 @@ a{color:var(--down)}
   <section id="filtPanel" hidden>
     <div class="row" style="justify-content:space-between"><h2>Filtres et légende</h2><button class="ghost" data-closesheet aria-label="Fermer">✕</button></div>
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRoute" style="width:22px;min-height:22px;margin:0"> Seulement les côtes sur un parcours balisé</label>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optUrban" style="width:22px;min-height:22px;margin:0"> Montrer aussi les côtes en zone aménagée (bretelles, parkings, stades, zones commerciales), souvent fausses</label>
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optRelief" style="width:22px;min-height:22px;margin:0"> Ajouter les pentes hors chemin (relief)</label>
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="optAll" style="width:22px;min-height:22px;margin:0"> … y compris en zone incertaine</label>
     <div class="legend"><span><i style="background:#f2b705"></i>moins de 6 %</span><span><i style="background:#ff7a1a"></i>6 à 10 %</span><span><i style="background:#d62828"></i>plus de 10 %</span><span><i style="background:#7a3fd0"></i>escaliers</span><span><i style="background:#c8102e;height:7px"></i>favori</span><span>point blanc au sommet : parcours balisé</span><span><i style="background:repeating-linear-gradient(90deg,#ff7a1a 0 5px,transparent 5px 8px)"></i>pente hors chemin</span></div>
@@ -327,11 +328,13 @@ async function scanClimbs(b,el="status"){
   status(big?"Chemins OpenStreetMap… (grande zone, 1 à 2 minutes)":"Chemins OpenStreetMap…",el);
   const bb=`${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
   const hw=big?"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|tertiary":"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary";
-  const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"](${bb});way["highway"]["golf"](${bb}););out geom;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
+  const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"]["footway"!~"sidewalk|crossing|traffic_island"]["service"!~"parking_aisle|drive-through|driveway"]["area"!="yes"](${bb});way["highway"]["golf"](${bb}););out geom;(way["highway"~"^(motorway|trunk|primary|motorway_link|trunk_link|primary_link)$"](${bb});way["landuse"~"^(retail|commercial|industrial|construction|railway)$"](${bb});way["amenity"="parking"]["parking"~"multi-storey|surface|underground"](${bb});way["leisure"="stadium"](${bb});way["railway"~"^(rail|light_rail|subway)$"](${bb});way["building"~"^(stadium|retail|commercial|industrial|parking|train_station)$"](${bb}););out geom qt;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
   const r=await overpass(q,el);
   if(!r.ok)throw new Error("OpenStreetMap est saturé ("+r.status+"), réessaie dans une minute.");
   const j=await r.json();
-  const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes),use=new Map();
+  const isCtx=t=>!!(t&&(/^(motorway|trunk|primary)/.test(t.highway||"")||t.railway||t.landuse||t.amenity||t.leisure||t.building));
+  const ctx=(j.elements||[]).filter(e=>e.type==="way"&&e.geometry&&isCtx(e.tags));
+  const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes&&!isCtx(w.tags)),use=new Map();
   ways.forEach(w=>w.nodes.forEach((id,i)=>use.set(id,(use.get(id)||0)+(i===0||i===w.nodes.length-1?2:1))));
   const nodes=new Map(),edges=[];
   const RW=new Set();(j.elements||[]).filter(e=>e.type==="relation").forEach(r=>(r.members||[]).forEach(m=>{if(m.type==="way")RW.add(m.ref);}));
@@ -346,18 +349,25 @@ async function scanClimbs(b,el="status"){
   if(nodes.size>150000)throw new Error("Zone très dense : zoome un peu et relance.");
   const arr=[...nodes.values()],z=await elevations(arr.map(n=>[n.lon,n.lat]),el);arr.forEach((n,i)=>n.z=z[i]);
   if(arr.every(n=>n.z==null))throw new Error("Service d'altitude injoignable, réessaie plus tard.");
-  return {big,list:mergeClimbs(findClimbs(nodes,edges,{minGain:big?6:4,minLen:20,maxLen:4000,max:big?90:70})).filter(c=>c.gain>=(big?8:5)).slice(0,big?60:40)};}
+  const list=mergeClimbs(findClimbs(nodes,edges,{minGain:big?6:4,minLen:20,maxLen:4000,max:big?120:90})).filter(c=>c.gain>=(big?8:5));
+  // contexte urbain artificiel : grands axes et bretelles, zones commerciales/industrielles, parkings, stades
+  const lines=[],polys=[];ctx.forEach(e=>{const g=e.geometry.map(p=>[p.lon,p.lat]),t=e.tags||{};
+    if(t.highway||t.railway)lines.push({g,bb:bboxOf(g)});else if(g.length>3&&g[0][0]===g[g.length-1][0]&&g[0][1]===g[g.length-1][1])polys.push({r:g,bb:bboxOf(g)});});
+  list.forEach(c=>{const pts=c.coords.filter((p,i)=>i%Math.max(1,Math.floor(c.coords.length/8))===0);
+    const nearRd=pts.filter(p=>nearLine(p,lines,30)).length/pts.length,inU=pts.filter(p=>polys.some(o=>p[0]>=o.bb[0]&&p[0]<=o.bb[2]&&p[1]>=o.bb[1]&&p[1]<=o.bb[3]&&inRing(p,o.r))).length/pts.length;
+    c.urban=!c.route&&(nearRd>=0.5||inU>=0.5);});
+  return {big,list:list.sort((a,b)=>(a.urban-b.urban)||(b.route-a.route)||(b.gain-a.gain)).slice(0,big?60:40)};}
 /* ---------- mémoire des zones déjà explorées ---------- */
-let ZC=LS.get("zones",[]).filter(z=>z.v===2);const ZTTL=90*864e5;
+let ZC=LS.get("zones",[]).filter(z=>z.v===3);const ZTTL=90*864e5;
 const bbArr=b=>[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
-const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route});
+const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route,urban:!!c.urban});
 const inBox=(p,a)=>p[0]>=a[0]&&p[0]<=a[2]&&p[1]>=a[1]&&p[1]<=a[3];
 function zoneFor(a){return ZC.find(z=>z.b[0]<=a[0]+1e-6&&z.b[1]<=a[1]+1e-6&&z.b[2]>=a[2]-1e-6&&z.b[3]>=a[3]-1e-6&&Date.now()-z.t<ZTTL);}
 function saveZones(){let tries=0;while(tries++<50){try{localStorage.setItem("capdplus.zones",JSON.stringify(ZC));return;}catch(e){if(!ZC.length)return;ZC.sort((a,b)=>a.t-b.t);ZC.shift();}}}
 async function cachedScan(b,el,force){const a=bbArr(b),z=force?null:zoneFor(a);
   if(z)return {big:z.big,list:z.list.filter(c=>c.coords.some(p=>inBox(p,a))),cached:z};
   const res=await scanClimbs(b,el);
-  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({v:2,b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
+  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({v:3,b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
   return res;}
 function memorySpots(){const out=[];ZC.filter(z=>Date.now()-z.t<ZTTL).forEach(z=>z.list.forEach(c=>{if(!out.some(o=>dist(o.coords[0],c.coords[0])<25&&dist(o.coords[o.coords.length-1],c.coords[c.coords.length-1])<25))out.push(c);}));return out;}
 function updZoneInfo(){const n=ZC.length;$("zoneInfo").textContent=n?`${n} zone${n>1?"s":""} en mémoire (${memorySpots().length} côtes).`:"Aucune zone en mémoire.";}
@@ -368,20 +378,22 @@ $("btnScan").onclick=async()=>{
   const k=bbArr(b).map(v=>v.toFixed(4)).join(","),force=lastScan.k===k&&Date.now()-lastScan.t<60000;
   $("btnScan").disabled=true;spotsLayer.clearLayers();SPOTS=[];
   try{const res=await cachedScan(b,"status",force);lastScan={k,t:Date.now()};SPOTS=res.list;drawSpots();
-    if(res.cached){status(`Zone déjà explorée le ${new Date(res.cached.t).toLocaleDateString("fr-FR")} : ${SPOTS.length} côtes en mémoire, sans nouvel appel. Touche à nouveau « Chercher le D+ » pour actualiser.`);$("btnScan").disabled=false;return;}
+    const nU=$("optUrban").checked?0:SPOTS.filter(c=>c.urban).length,uTxt=nU?` ${nU} côte${nU>1?"s":""} douteuse${nU>1?"s":""} en zone aménagée masquée${nU>1?"s":""} (voir Filtres).`:"";
+    if(res.cached){status(`Zone déjà explorée le ${new Date(res.cached.t).toLocaleDateString("fr-FR")} : ${SPOTS.length-nU} côtes en mémoire, sans nouvel appel. Touche à nouveau « Chercher le D+ » pour actualiser.${uTxt}`);$("btnScan").disabled=false;return;}
     if($("optRelief").checked){const rel=await reliefScan(b,res.big);SPOTS=SPOTS.concat(rel);drawSpots();}
-    const nR=SPOTS.filter(x=>x.relief).length,nV=SPOTS.filter(x=>!x.relief||x.acc==="ok"||$("optAll").checked).length;
-    status(SPOTS.length?`${nV} côtes affichées${nR?` dont ${SPOTS.filter(x=>x.relief&&(x.acc==="ok"||$("optAll").checked)).length} hors chemin`:""}${nR&&!$("optAll").checked&&nV<SPOTS.length?` (${SPOTS.length-nV} pentes en zone incertaine masquées)`:""}. Touche-en une pour sa fiche.`:"Pas de côte assez marquée ici. Essaie une autre zone, ou ajoute une côte à la main.");
+    const nR=SPOTS.filter(x=>x.relief).length,nV=SPOTS.filter(x=>(!x.relief||x.acc==="ok"||$("optAll").checked)&&!(x.urban&&!$("optUrban").checked)).length;
+    status(SPOTS.length?`${nV} côtes affichées${nR?` dont ${SPOTS.filter(x=>x.relief&&(x.acc==="ok"||$("optAll").checked)).length} hors chemin`:""}${nR&&!$("optAll").checked&&nV<SPOTS.length?` (${SPOTS.length-nV} pentes en zone incertaine masquées)`:""}. Touche-en une pour sa fiche.${uTxt}`:"Pas de côte assez marquée ici. Essaie une autre zone, ou ajoute une côte à la main.");
   }catch(e){status(e.message||"Recherche impossible",undefined,true);}
   $("btnScan").disabled=false;};
 function drawSpots(){spotsLayer.clearLayers();
-  SPOTS.forEach((c,i)=>{if(c.relief&&c.acc!=="ok"&&!$("optAll").checked)return;if($("optRoute").checked&&!c.route)return;const ll=c.coords.map(p=>[p[1],p[0]]);
+  SPOTS.forEach((c,i)=>{if(c.relief&&c.acc!=="ok"&&!$("optAll").checked)return;if($("optRoute").checked&&!c.route)return;if(c.urban&&!$("optUrban").checked)return;const ll=c.coords.map(p=>[p[1],p[0]]);
     L.polyline(ll,{color:"#fff",weight:9,opacity:.8}).addTo(spotsLayer);
     const pl=L.polyline(ll,{color:colorOf(c),weight:6,dashArray:c.relief?"8 6":null,opacity:c.acc&&c.acc!=="ok"?.55:1}).addTo(spotsLayer);pl.on("click",()=>{if(!MODE)selectSpot(c);});
     L.polyline(ll,{opacity:0,weight:24}).addTo(spotsLayer).on("click",()=>{if(!MODE)selectSpot(c);});
     L.circleMarker(ll[ll.length-1],{radius:c.route?6:3,color:colorOf(c),fillColor:c.route?"#fff":colorOf(c),weight:c.route?3:1,fillOpacity:1}).addTo(spotsLayer);});}
 
 $("optRelief").checked=LS.get("optRelief2",false);$("optRoute").checked=LS.get("optRoute",false);
+$("optUrban").checked=LS.get("optUrban",false);$("optUrban").onchange=()=>{LS.set("optUrban",$("optUrban").checked);drawSpots();};
 $("optRoute").onchange=()=>{LS.set("optRoute",$("optRoute").checked);drawSpots();};$("optAll").checked=LS.get("optAll",false);
 $("optRelief").onchange=()=>LS.set("optRelief2",$("optRelief").checked);$("optAll").onchange=()=>{LS.set("optAll",$("optAll").checked);drawSpots();};
 
@@ -623,7 +635,7 @@ $("itGo").onclick=async()=>{
     const bb={getWest:()=>S[0]-dLon,getEast:()=>S[0]+dLon,getSouth:()=>S[1]-dLat,getNorth:()=>S[1]+dLat};
     const found=(await cachedScan(bb,"itStatus")).list;
     const favs=FAV.filter(f=>dist(S,f.coords[0])<=rk*1000).map(f=>({...f,fav:true}));
-    const cl=[...favs,...found.filter(c=>!favs.some(f=>dist(f.coords[0],c.coords[0])<40&&dist(f.coords[f.coords.length-1],c.coords[c.coords.length-1])<40))].filter(c=>c.gain>=6);
+    const cl=[...favs,...found.filter(c=>!favs.some(f=>dist(f.coords[0],c.coords[0])<40&&dist(f.coords[f.coords.length-1],c.coords[c.coords.length-1])<40))].filter(c=>c.gain>=6&&(!c.urban||$("optUrban").checked));
     if(!cl.length)throw new Error("Aucune côte autour du départ : essaie un autre départ ou ajoute une côte en favori.");
     const sc=c=>c.gain*(c.fav?2:1)*(c.route?1.3:1)/(1+dist(S,c.coords[0])/3000);cl.sort((a,b)=>sc(b)-sc(a));
     const top=cl.slice(0,8),bot=c=>c.coords[0].slice(0,2),tp=c=>c.coords[c.coords.length-1].slice(0,2);
