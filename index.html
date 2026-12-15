@@ -188,7 +188,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const LS={get(k,d){try{const v=localStorage.getItem("capdplus."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("capdplus."+k,JSON.stringify(v))}catch(e){}}};
 const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.org/pelias/v1";
-const status=(t,el="status",err)=>{const x=$(el);x.textContent=t;x.classList.toggle("err",!!err);};
+const status=(t,el="status",err)=>{const x=$(el);if(err&&/did not match the expected pattern|Unexpected token|JSON/i.test(t))t="Un service de carte a renvoyé une réponse illisible (souvent saturé). Réessaie dans un instant.";x.textContent=t;x.classList.toggle("err",!!err);};
 function placeOver(){const sh=$("sheet");$("over").style.bottom=sh.hidden?"":(sh.offsetHeight+10)+"px";}
 function openSheet(id,min){const sh=$("sheet");["spotCard","favPanel","filtPanel","itinPanel"].forEach(x=>$(x).hidden=x!==id);sh.hidden=!id;sh.classList.toggle("min",!!min);
   sh.style.setProperty("--minh",id==="spotCard"?"178px":"92px");if(id)sh.scrollTop=0;setTimeout(placeOver,0);}
@@ -318,11 +318,14 @@ function mergeClimbs(list){let L=list.map(c=>({...c,coords:c.coords.slice()}));l
 const colorOf=c=>c.fav?"#c8102e":c.steps?"#7a3fd0":c.grade>0.10?"#d62828":c.grade>=0.06?"#ff7a1a":"#f2b705";
 // OpenStreetMap (Overpass) : serveurs publics souvent saturés -> nouvel essai automatique, puis serveurs miroirs
 const OVERPASS=["https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
-async function overpass(q,el){let last=null;
+// renvoie le JSON déjà lu ; une page d'erreur HTML/XML (serveur saturé) compte comme un échec et déclenche un nouvel essai
+async function overpass(q,el){let why="";
   for(let k=0;k<5;k++){const url=OVERPASS[k%OVERPASS.length];
-    try{const r=await fetch(url,{method:"POST",body:"data="+encodeURIComponent(q)});if(r.ok)return r;last=r;}catch(e){last={ok:false,status:"réseau"};}
-    if(el)status(`OpenStreetMap occupé (${last.status}), nouvel essai ${k+2}/5…`,el);await new Promise(res=>setTimeout(res,1500*(k+1)));}
-  return last;}
+    try{const r=await fetch(url,{method:"POST",body:"data="+encodeURIComponent(q)});const txt=await r.text();
+      if(r.ok){try{const j=JSON.parse(txt);if(!(j.remark&&/runtime error|timed out|out of memory/i.test(j.remark)))return {ok:true,j};why="délai dépassé";}catch(e){why="réponse illisible";}}else why=String(r.status);}
+    catch(e){why="réseau";}
+    if(k<4){if(el)status(`OpenStreetMap occupé (${why}), nouvel essai ${k+2}/5…`,el);await new Promise(res=>setTimeout(res,1500*(k+1)));}}
+  return {ok:false,status:why};}
 async function scanClimbs(b,el="status"){
   const diag=dist([b.getWest(),b.getSouth()],[b.getEast(),b.getNorth()]),big=diag>7000,step=big?50:25;
   status(big?"Chemins OpenStreetMap… (grande zone, 1 à 2 minutes)":"Chemins OpenStreetMap…",el);
@@ -331,7 +334,7 @@ async function scanClimbs(b,el="status"){
   const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"]["footway"!~"sidewalk|crossing|traffic_island"]["service"!~"parking_aisle|drive-through|driveway"]["area"!="yes"](${bb});way["highway"]["golf"](${bb}););out geom;(way["highway"~"^(motorway|trunk|primary|motorway_link|trunk_link|primary_link)$"](${bb});way["landuse"~"^(retail|commercial|industrial|construction|railway)$"](${bb});way["amenity"="parking"]["parking"~"multi-storey|surface|underground"](${bb});way["leisure"="stadium"](${bb});way["railway"~"^(rail|light_rail|subway)$"](${bb});way["building"~"^(stadium|retail|commercial|industrial|parking|train_station)$"](${bb}););out geom qt;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
   const r=await overpass(q,el);
   if(!r.ok)throw new Error("OpenStreetMap est saturé ("+r.status+"), réessaie dans une minute.");
-  const j=await r.json();
+  const j=r.j;
   const isCtx=t=>!!(t&&(/^(motorway|trunk|primary)/.test(t.highway||"")||t.railway||t.landuse||t.amenity||t.leisure||t.building));
   const ctx=(j.elements||[]).filter(e=>e.type==="way"&&e.geometry&&isCtx(e.tags));
   const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes&&!isCtx(w.tags)),use=new Map();
@@ -419,8 +422,8 @@ async function landClasses(b){
   const A=`["leisure"~"^(park|golf_course|recreation_ground|nature_reserve|common|dog_park|garden)$"]`,G=`["landuse"~"^(grass|meadow|recreation_ground|forest|village_green)$"]`,N=`["natural"~"^(wood|heath|scrub|grassland)$"]`,S=`["man_made"="spoil_heap"]`;
   const H=`["landuse"~"^(railway|industrial|construction|military|landfill|quarry)$"]`,W=`["natural"="water"]`;
   const q=`[out:json][timeout:60];(${[A,G,N,S].map(t=>`way${t}(${bb});relation${t}(${bb});`).join("")}${[H,W].map(t=>`way${t}(${bb});relation${t}(${bb});`).join("")}way["railway"~"^(rail|light_rail|subway|tram)$"](${bb});way["highway"~"^(motorway|trunk|motorway_link|trunk_link)$"](${bb}););out geom;`;
-  const r=await overpass(q,el);if(!r.ok)throw new Error("OpenStreetMap saturé ("+r.status+")");
-  const j=await r.json(),acc=[],hard=[],lines=[];
+  const r=await overpass(q);if(!r.ok)throw new Error("OpenStreetMap saturé ("+r.status+")");
+  const j=r.j,acc=[],hard=[],lines=[];
   for(const el of j.elements||[]){const t=el.tags||{};
     if((t.railway||/^(motorway|trunk)/.test(t.highway||""))&&el.type==="way"){const g=el.geometry.map(p=>[p.lon,p.lat]);lines.push({g,bb:bboxOf(g)});continue;}
     const hardT=/^(railway|industrial|construction|military|landfill|quarry)$/.test(t.landuse||"")||t.natural==="water";
@@ -503,12 +506,12 @@ $("tgtDp").addEventListener("input",()=>LS.set("tgt",+$("tgtDp").value||0));$("m
 async function leg(a,b){const key=LS.get("key","");if(!key){askKey();throw new Error("Clé openrouteservice manquante (Réglages).");}
   const r=await fetch(`${ORS}/v2/directions/foot-hiking/geojson`,{method:"POST",headers:{"Authorization":key,"Content-Type":"application/json"},body:JSON.stringify({coordinates:[a,b],elevation:true,instructions:false})});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error("Itinéraire refusé par openrouteservice : "+((j.error&&(j.error.message||j.error))||r.status));
-  return j.features[0].geometry.coordinates;}
+  if(!j.features||!j.features[0])throw new Error("openrouteservice a renvoyé une réponse illisible, réessaie dans un instant.");return j.features[0].geometry.coordinates;}
 async function orsRoute(coords,opts){const key=LS.get("key","");if(!key){askKey();throw new Error("Clé openrouteservice manquante (Réglages).");}
   const body={coordinates:coords,elevation:true,instructions:false,...(opts||{})};
   const r=await fetch(`${ORS}/v2/directions/foot-hiking/geojson`,{method:"POST",headers:{"Authorization":key,"Content-Type":"application/json"},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error("Itinéraire refusé par openrouteservice : "+((j.error&&(j.error.message||j.error))||r.status));
-  return j.features[0].geometry.coordinates;}
+  if(!j.features||!j.features[0])throw new Error("openrouteservice a renvoyé une réponse illisible, réessaie dans un instant.");return j.features[0].geometry.coordinates;}
 let ROUTE=null;
 async function buildRoute(withReps){
   if(!SEL)return;if(!start){status("Choisis d'abord un départ dans la barre « Départ » en haut.","spotStatus",true);return;}
