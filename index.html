@@ -141,6 +141,8 @@ a{color:var(--down)}
     <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2>Itinéraire</h2><button class="ghost" data-closesheet aria-label="Fermer">✕</button></div>
     <div class="from"><span>Départ : <b id="itinFrom">aucun</b></span><span class="note">à changer en haut</span></div>
     <div class="grid"><label>Distance (km)<input id="itKm" type="number" inputmode="decimal" step="0.5"></label><label>D+ visé (m)<input id="itDp" type="number" inputmode="numeric" step="10"></label></div>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="itTrail" style="width:22px;min-height:22px;margin:0"> Sentiers en priorité (moins de route)</label>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="itRep" style="width:22px;min-height:22px;margin:0"> Autoriser les allers-retours (côtes répétées)</label>
     <button id="itGo">Proposer des itinéraires</button>
     <p class="note">Ordre de préférence : une boucle qui passe par les côtes, sinon une seule côte répétée, et en dernier recours deux côtes répétées. Tes favoris passent en premier.</p>
     <div class="status" id="itStatus"></div>
@@ -216,7 +218,11 @@ const map=L.map("map",{zoomControl:true}).setView([50.605,3.09],14);
 const plan=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}).addTo(map);
 const ortho=L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",{maxZoom:19,maxNativeZoom:19,attribution:"Photos aériennes © IGN"});
 const esri=L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",{maxZoom:19,attribution:"Imagerie © Esri"});
-L.control.layers({"Plan":plan,"Photo aérienne (IGN, France)":ortho,"Satellite (monde)":esri},null,{position:"topright"}).addTo(map);
+const topo=L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",{maxZoom:17,subdomains:"abc",attribution:"© OpenTopoMap (CC-BY-SA), © OpenStreetMap"});
+const courbes=L.tileLayer("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ELEVATION.CONTOUR.LINE&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",{maxZoom:19,maxNativeZoom:18,minZoom:12,opacity:.85,attribution:"Courbes de niveau © IGN"});
+L.control.layers({"Plan":plan,"Relief (OpenTopoMap)":topo,"Photo aérienne (IGN, France)":ortho,"Satellite (monde)":esri},{"Courbes de niveau (IGN, France)":courbes},{position:"topright"}).addTo(map);
+map.on("overlayadd overlayremove",e=>{if(e.layer===courbes)LS.set("courbes",e.type==="overlayadd");});map.on("baselayerchange",e=>LS.set("fond",e.name));
+{const f=LS.get("fond","Plan"),B={"Relief (OpenTopoMap)":topo,"Photo aérienne (IGN, France)":ortho,"Satellite (monde)":esri}[f];if(B){map.removeLayer(plan);B.addTo(map);}if(LS.get("courbes",false))courbes.addTo(map);}
 const spotsLayer=L.layerGroup().addTo(map),routeLayer=L.layerGroup().addTo(map),favLayer=L.layerGroup().addTo(map);
 let MODE=null,PICKPTS=[];
 function setMode(m,txt){MODE=m;$("pickTxt").hidden=!m;$("pickTxt").textContent=txt||"";$("btnTap").setAttribute("aria-pressed",String(m==="start"));}
@@ -289,16 +295,16 @@ function findClimbs(nodes,edges,opt){
   const minG=0.015;
   for(const e of edges){const a=nodes.get(e.a),b=nodes.get(e.b);if(a.z==null||b.z==null||e.len<1)continue;const dz=b.z-a.z;
     if(!e.st&&Math.abs(dz)/e.len>0.35)continue; // pente impossible sur un chemin : talus, mur ou erreur d'altitude
-    if(dz>0&&(dz/e.len>=minG||e.st))b.inE.push({from:a,len:e.len,dz,st:e.st,rt:e.rt});else if(dz<0&&(-dz/e.len>=minG||e.st))a.inE.push({from:b,len:e.len,dz:-dz,st:e.st,rt:e.rt});}
+    if(dz>0&&(dz/e.len>=minG||e.st))b.inE.push({from:a,len:e.len,dz,st:e.st,rt:e.rt,tr:e.tr});else if(dz<0&&(-dz/e.len>=minG||e.st))a.inE.push({from:b,len:e.len,dz:-dz,st:e.st,rt:e.rt,tr:e.tr});}
   const ord=[...nodes.values()].filter(n=>n.z!=null).sort((a,b)=>a.z-b.z);
-  for(const n of ord){n.g=0;n.d=0;n.p=null;n.s=false;n.rl=0;for(const e of n.inE){const f=e.from;if(f.g==null)continue;const g=f.g+e.dz,d=f.d+e.len;
-    if(d>opt.maxLen)continue;if(g>n.g+0.01||(Math.abs(g-n.g)<0.01&&d<n.d)){n.g=g;n.d=d;n.p=f;n.s=f.s||e.st;n.rl=f.rl+(e.rt?e.len:0);}}}
+  for(const n of ord){n.g=0;n.d=0;n.p=null;n.s=false;n.rl=0;n.tl=0;for(const e of n.inE){const f=e.from;if(f.g==null)continue;const g=f.g+e.dz,d=f.d+e.len;
+    if(d>opt.maxLen)continue;if(g>n.g+0.01||(Math.abs(g-n.g)<0.01&&d<n.d)){n.g=g;n.d=d;n.p=f;n.s=f.s||e.st;n.rl=f.rl+(e.rt?e.len:0);n.tl=f.tl+(e.tr?e.len:0);}}}
   const cand=ord.filter(n=>n.g>=opt.minGain&&n.d>=opt.minLen).sort((a,b)=>b.g*(b.rl>=b.d*0.5?1.5:1)-a.g*(a.rl>=a.d*0.5?1.5:1));
   const used=new Set(),out=[];
   for(const n of cand){const path=[];let c=n;while(c){path.push(c);c=c.p;}path.reverse();
     const over=path.filter(p=>used.has(p.id)).length;if(over>path.length*0.3)continue;
     path.forEach(p=>used.add(p.id));
-    out.push({coords:path.map(p=>[p.lon,p.lat,p.z]),gain:Math.round(n.g),len:Math.round(n.d),grade:n.g/n.d,steps:n.s,route:n.rl>=n.d*0.5});
+    out.push({coords:path.map(p=>[p.lon,p.lat,p.z]),gain:Math.round(n.g),len:Math.round(n.d),grade:n.g/n.d,steps:n.s,route:n.rl>=n.d*0.5,trail:n.tl>=n.d*0.5});
     if(out.length>=opt.max)break;}
   return out;
 }
@@ -341,13 +347,13 @@ async function scanClimbs(b,el="status"){
   ways.forEach(w=>w.nodes.forEach((id,i)=>use.set(id,(use.get(id)||0)+(i===0||i===w.nodes.length-1?2:1))));
   const nodes=new Map(),edges=[];
   const RW=new Set();(j.elements||[]).filter(e=>e.type==="relation").forEach(r=>(r.members||[]).forEach(m=>{if(m.type==="way")RW.add(m.ref);}));
-  for(const w of ways){const t=w.tags||{},st=t.highway==="steps",rt=RW.has(w.id);let prev=null,acc=0,last=null;
+  for(const w of ways){const t=w.tags||{},st=t.highway==="steps",rt=RW.has(w.id),tr=/^(path|track|footway|bridleway|steps)$/.test(t.highway||"")||!!t.golf;let prev=null,acc=0,last=null;
     // pont, passerelle, tunnel : l'altitude IGN est celle du sol, pas du tablier -> on ne garde que les deux extrémités
     const br=(t.bridge&&t.bridge!=="no")||(t.tunnel&&t.tunnel!=="no")||t.covered==="yes"||t.man_made==="bridge"||(t.layer&&t.layer!=="0");
     w.geometry.forEach((g,i)=>{const id=w.nodes[i],pt=[g.lon,g.lat];if(last)acc+=dist(last,pt);last=pt;
       const keep=prev==null||i===w.nodes.length-1||(!br&&(use.get(id)>1||acc>=step||st));if(!keep)return;
       if(!nodes.has(id))nodes.set(id,{id,lon:g.lon,lat:g.lat,z:null,inE:[]});
-      if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st,rt});prev=id;acc=0;});}
+      if(prev!=null&&acc>0)edges.push({a:prev,b:id,len:acc,st,rt,tr});prev=id;acc=0;});}
   if(!nodes.size)throw new Error("Aucun chemin cartographié dans cette zone.");
   if(nodes.size>150000)throw new Error("Zone très dense : zoome un peu et relance.");
   const arr=[...nodes.values()],z=await elevations(arr.map(n=>[n.lon,n.lat]),el);arr.forEach((n,i)=>n.z=z[i]);
@@ -363,7 +369,7 @@ async function scanClimbs(b,el="status"){
 /* ---------- mémoire des zones déjà explorées ---------- */
 let ZC=LS.get("zones",[]).filter(z=>z.v===3);const ZTTL=90*864e5;
 const bbArr=b=>[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
-const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route,urban:!!c.urban});
+const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route,urban:!!c.urban,trail:!!c.trail});
 const inBox=(p,a)=>p[0]>=a[0]&&p[0]<=a[2]&&p[1]>=a[1]&&p[1]<=a[3];
 function zoneFor(a){return ZC.find(z=>z.b[0]<=a[0]+1e-6&&z.b[1]<=a[1]+1e-6&&z.b[2]>=a[2]-1e-6&&z.b[3]>=a[3]-1e-6&&Date.now()-z.t<ZTTL);}
 function saveZones(){let tries=0;while(tries++<50){try{localStorage.setItem("capdplus.zones",JSON.stringify(ZC));return;}catch(e){if(!ZC.length)return;ZC.sort((a,b)=>a.t-b.t);ZC.shift();}}}
@@ -507,7 +513,12 @@ async function leg(a,b){const key=LS.get("key","");if(!key){askKey();throw new E
   const r=await fetch(`${ORS}/v2/directions/foot-hiking/geojson`,{method:"POST",headers:{"Authorization":key,"Content-Type":"application/json"},body:JSON.stringify({coordinates:[a,b],elevation:true,instructions:false})});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error("Itinéraire refusé par openrouteservice : "+((j.error&&(j.error.message||j.error))||r.status));
   if(!j.features||!j.features[0])throw new Error("openrouteservice a renvoyé une réponse illisible, réessaie dans un instant.");return j.features[0].geometry.coordinates;}
-async function orsRoute(coords,opts){const key=LS.get("key","");if(!key){askKey();throw new Error("Clé openrouteservice manquante (Réglages).");}
+let ORS_W_OK=true;
+async function orsRoute(coords,opts){
+  if(ORS_W_OK&&$("itTrail")&&$("itTrail").checked&&!$("itinPanel").hidden){const o={...(opts||{})};o.options={...(o.options||{}),profile_params:{weightings:{green:0.8,quiet:1}}};
+    try{return await orsRoute0(coords,o);}catch(e){const r=await orsRoute0(coords,opts);ORS_W_OK=false;return r;}}
+  return orsRoute0(coords,opts);}
+async function orsRoute0(coords,opts){const key=LS.get("key","");if(!key){askKey();throw new Error("Clé openrouteservice manquante (Réglages).");}
   const body={coordinates:coords,elevation:true,instructions:false,...(opts||{})};
   const r=await fetch(`${ORS}/v2/directions/foot-hiking/geojson`,{method:"POST",headers:{"Authorization":key,"Content-Type":"application/json"},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error("Itinéraire refusé par openrouteservice : "+((j.error&&(j.error.message||j.error))||r.status));
@@ -627,7 +638,8 @@ async function z3(cs,el){ // altitudes IGN tous les ~20 m, interpolées entre
   return out;}
 const bearing=(a,b)=>Math.atan2((b[0]-a[0])*Math.cos(a[1]*rad),b[1]-a[1]);
 let ITS=[];
-$("btnItin").onclick=()=>{openSheet($("itinPanel").hidden?"itinPanel":null);$("itKm").value=LS.get("itKm",15);$("itDp").value=LS.get("itDp",300);};
+$("btnItin").onclick=()=>{openSheet($("itinPanel").hidden?"itinPanel":null);$("itKm").value=LS.get("itKm",15);$("itDp").value=LS.get("itDp",300);$("itTrail").checked=LS.get("itTrail",true);$("itRep").checked=LS.get("itRep",true);};
+$("itTrail").onchange=()=>LS.set("itTrail",$("itTrail").checked);$("itRep").onchange=()=>LS.set("itRep",$("itRep").checked);
 $("itGo").onclick=async()=>{
   const T=parseFloat(String($("itKm").value).replace(",","."))||0,D=+$("itDp").value||0;LS.set("itKm",T);LS.set("itDp",D);
   if(!start){status("Choisis d'abord un départ dans la barre du haut.","itStatus",true);return;}
@@ -640,7 +652,8 @@ $("itGo").onclick=async()=>{
     const favs=FAV.filter(f=>dist(S,f.coords[0])<=rk*1000).map(f=>({...f,fav:true}));
     const cl=[...favs,...found.filter(c=>!favs.some(f=>dist(f.coords[0],c.coords[0])<40&&dist(f.coords[f.coords.length-1],c.coords[c.coords.length-1])<40))].filter(c=>c.gain>=6&&(!c.urban||$("optUrban").checked));
     if(!cl.length)throw new Error("Aucune côte autour du départ : essaie un autre départ ou ajoute une côte en favori.");
-    const sc=c=>c.gain*(c.fav?2:1)*(c.route?1.3:1)/(1+dist(S,c.coords[0])/3000);cl.sort((a,b)=>sc(b)-sc(a));
+    const TR=$("itTrail").checked,REP=$("itRep").checked;
+    const sc=c=>c.gain*(c.fav?2:1)*(c.route?1.3:1)*(TR?(c.trail?1.5:0.7):1)/(1+dist(S,c.coords[0])/3000);cl.sort((a,b)=>sc(b)-sc(a));
     const top=cl.slice(0,8),bot=c=>c.coords[0].slice(0,2),tp=c=>c.coords[c.coords.length-1].slice(0,2);
     const cands=[];
     // A) boucles qui passent par les côtes, sans répétition
@@ -655,6 +668,7 @@ $("itGo").onclick=async()=>{
         let cs=await z3(await orsRoute(wp),"itStatus");const k0=kmOf(cs);
         if(k0<T*0.85){try{const pre=await z3(await orsRoute([S],{options:{round_trip:{length:Math.round((T-k0)*1000),points:4,seed:sets.indexOf(set0)+7}}}),"itStatus");cs=[...pre,...cs];}catch(e){lastE=e.message;}}
         cands.push({type:"A",coords:cs,climbs:set.map(c=>({...c,reps:1})),reps:0});}catch(e){lastE=e.message;}}
+    if(REP){ // B et C seulement si les allers-retours sont autorisés
     // B) une seule côte répétée
     for(const c of top.slice(0,3)){status("Côte répétée…","itStatus");
       try{const go=await z3(await orsRoute([S,bot(c)]),"itStatus"),back=[...go].reverse();
@@ -671,6 +685,7 @@ $("itGo").onclick=async()=>{
           const ld=gainOf(l1)+gainOf(l2)+gainOf(l3),r=Math.max(1,Math.ceil((D-ld)/(c1.gain+c2.gain)));const coords=[...l1];
           for(let k=0;k<r;k++)coords.push(...c1.coords,...[...c1.coords].reverse());coords.push(...l2);for(let k=0;k<r;k++)coords.push(...c2.coords,...[...c2.coords].reverse());coords.push(...l3);
           cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r});}catch(e){lastE=e.message;}}}
+    }
     if(!cands.length)throw new Error(lastE||"Aucun itinéraire calculable (openrouteservice ?). Réessaie dans un instant.");
     cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);
       c.pen=Math.abs(c.km-T)/T+(D?Math.max(0,D-c.dp)/D+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.12,C:0.25})[c.type]+c.reps*0.004;});
