@@ -156,6 +156,9 @@ a{color:var(--down)}
   <section id="favPanel" hidden>
     <div class="row" style="justify-content:space-between"><h2>Mes favoris</h2><button class="ghost" data-closesheet aria-label="Fermer">✕</button></div>
     <button class="ghost" id="btnAddClimb">+ Ajouter une côte à la main</button>
+    <div class="row" style="flex-wrap:nowrap;gap:8px;margin-top:6px"><button class="ghost" id="btnImport" style="flex:1">Importer (Strava, GPX…)</button><button class="ghost" id="btnExport" style="flex:1">Exporter</button></div>
+    <input type="file" id="favFile" accept=".json,.gpx,application/json,application/gpx+xml,text/xml,application/octet-stream" hidden>
+    <p class="note" id="favStatus" role="status"></p>
     <p class="note">Aussi accessible avec « ✎ Tracer » sous la carte : touche le bas, puis les points du chemin jusqu'en haut, puis « Terminer ». Utile pour un sentier de terril ou une pelouse.</p>
     <div class="list" id="favList"></div>
   </section>
@@ -470,12 +473,50 @@ function drawFav(){favLayer.clearLayers();
   FAV.forEach(c=>{const ll=c.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#fff",weight:11,opacity:.8}).addTo(favLayer);
     L.polyline(ll,{color:"#c8102e",weight:7}).addTo(favLayer).on("click",()=>{if(!MODE)selectSpot({...c,fav:true});});
     L.polyline(ll,{opacity:0,weight:24}).addTo(favLayer).on("click",()=>{if(!MODE)selectSpot({...c,fav:true});});});
-  $("favList").innerHTML=FAV.map((c,i)=>`<div class="item" data-f="${i}"><div><b>${esc(c.name)}</b><div class="k">+${c.gain} m sur ${c.len} m · ${nf(c.grade*100)} %</div></div><button class="ghost" data-del="${i}" aria-label="Supprimer ${esc(c.name)}">Supprimer</button></div>`).join("")||`<p class="note">Aucun favori pour l'instant.</p>`;}
+  $("favList").innerHTML=FAV.map((c,i)=>`<div class="item" data-f="${i}"><div><b>${esc(c.name)}</b><div class="k">+${c.gain} m sur ${c.len} m · ${nf(c.grade*100)} %${c.src?` · ${c.src==="strava"||c.src==="montre"?"mesuré par ta montre":esc(c.src)}`:""}${c.reps>1?` · ${c.reps}× courue`:""}</div></div><button class="ghost" data-del="${i}" aria-label="Supprimer ${esc(c.name)}">Supprimer</button></div>`).join("")||`<p class="note">Aucun favori pour l'instant.</p>`;}
 $("favList").addEventListener("click",e=>{const d=e.target.closest("[data-del]");if(d){FAV.splice(+d.dataset.del,1);LS.set("mine",FAV);drawFav();e.stopPropagation();return;}
   const it=e.target.closest("[data-f]");if(!it)return;const c=FAV[+it.dataset.f];selectSpot({...c,fav:true});map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,60],paddingBottomRight:[30,sheetPad()],maxZoom:17});});
 $("btnFav").onclick=()=>{if(!SEL)return;if(isFav(SEL)){FAV=FAV.filter(f=>favKey(f)!==favKey(SEL));SEL.fav=false;}
   else{const name=prompt("Nom de cette côte ?",SEL.name||`Côte ${FAV.length+1}`);if(name===null)return;SEL.name=name.trim()||`Côte ${FAV.length+1}`;FAV.push({name:SEL.name,coords:SEL.coords,gain:SEL.gain,len:SEL.len,grade:SEL.grade,steps:!!SEL.steps});SEL.fav=true;}
   LS.set("mine",FAV);drawFav();showSpot();};
+/* import / export des favoris */
+function climbsFromTrack(cs){// cs=[[lng,lat,z]] : côtes réelles d'une sortie (altitude de la montre)
+  const P=[];let acc=0,k=0;P.push(cs[0]);
+  for(let i=1;i<cs.length;i++){acc+=dist(cs[i-1],cs[i]);if(acc>=10){P.push(cs[i]);acc=0;}}
+  const hs=P.map((_,i)=>{const w=P.slice(Math.max(0,i-2),i+3);return w.reduce((t,p)=>t+p[2],0)/w.length;});
+  const out=[];let i=0;const n=P.length;
+  while(i<n-1){let lo=i,hi=i,j=i;
+    while(j<n-1){j++;if(hs[j]>hs[hi])hi=j;if(hs[j]<hs[lo]&&hi===lo)lo=hi=j;if(hs[hi]-hs[j]>1.5)break;}
+    const seg=P.slice(lo,hi+1).map((p,q)=>[p[0],p[1],+hs[lo+q].toFixed(1)]);const g=hs[hi]-hs[lo],len=Math.round(kmOf(seg)*1000);
+    if(g>=6&&len>=40)out.push({coords:seg,gain:Math.round(g),len,grade:g/len,src:"montre"});
+    i=Math.max(j,i+1);}
+  // garder une seule version par côte (mêmes bas et haut à 60 m près), la plus haute
+  const u=[];for(const c of out){const d=u.find(x=>dist(x.coords[0],c.coords[0])<60&&dist(x.coords.at(-1),c.coords.at(-1))<60);
+    if(!d)u.push({...c,reps:1});else{d.reps++;if(c.gain>d.gain)Object.assign(d,{...c,reps:d.reps});}}
+  return u;}
+async function importFav(file){const txt=await file.text();let list=[];
+  if(/^\s*[\[{]/.test(txt)){const j=JSON.parse(txt);list=(Array.isArray(j)?j:j.climbs||[]).filter(c=>Array.isArray(c.coords)&&c.coords.length>1);}
+  else{const x=new DOMParser().parseFromString(txt,"application/xml");if(x.querySelector("parsererror"))throw new Error("Fichier GPX illisible.");
+    const base=(x.querySelector("metadata>name,trk>name,rte>name")?.textContent||file.name.replace(/\.[^.]+$/,"")).trim();
+    const pts=[...x.querySelectorAll("trkpt,rtept")].map(e=>{const z=e.querySelector("ele");return[+e.getAttribute("lon"),+e.getAttribute("lat"),z?+z.textContent:null];}).filter(p=>isFinite(p[0])&&isFinite(p[1]));
+    if(pts.length<2)throw new Error("Aucun tracé dans ce fichier.");
+    const hasZ=pts.every(p=>p[2]!=null&&isFinite(p[2]));
+    if(!hasZ){status("Calcul du dénivelé…","favStatus");const z=await elevations(pts.map(p=>[p[0],p[1]]),"favStatus");pts.forEach((p,i)=>p[2]=z[i]);}
+    const km=kmOf(pts);
+    if(km>1.5&&hasZ){list=climbsFromTrack(pts).sort((a,b)=>b.gain-a.gain).slice(0,15).map((c,i)=>({...c,name:`${base} · côte ${i+1}`}));
+      if(!list.length)throw new Error("Aucune côte d'au moins 6 m dans cette sortie.");}
+    else{const gain=cumUp(pts),len=Math.round(km*1000);list=[{name:base,coords:pts,gain,len,grade:gain/(len||1)}];}}
+  let add=0;for(const c of list){const f={name:String(c.name||`Côte ${FAV.length+1}`).slice(0,80),coords:c.coords.map(p=>[+p[0],+p[1],p[2]==null?null:+p[2]]),gain:Math.round(+c.gain||cumUp(c.coords)),len:Math.round(+c.len||kmOf(c.coords)*1000),steps:!!c.steps};
+    f.grade=f.gain/(f.len||1);if(c.src)f.src=String(c.src);if(c.reps>1)f.reps=+c.reps;if(!isFav(f)){FAV.push(f);add++;}}
+  LS.set("mine",FAV);drawFav();
+  if(add&&favLayer.getLayers().length)map.fitBounds(L.featureGroup(favLayer.getLayers()).getBounds(),{paddingTopLeft:[30,60],paddingBottomRight:[30,sheetPad()],maxZoom:16});
+  status(add?`${add} côte${add>1?"s":""} ajoutée${add>1?"s":""} aux favoris.`:"Ces côtes sont déjà dans tes favoris.","favStatus");}
+$("btnImport").onclick=()=>$("favFile").click();
+$("favFile").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
+  try{await importFav(f);}catch(er){status("Import impossible : "+(er.message||er),"favStatus",true);}};
+$("btnExport").onclick=()=>{if(!FAV.length){status("Aucun favori à exporter.","favStatus");return;}
+  const b=new Blob([JSON.stringify({capdplus:1,climbs:FAV})],{type:"application/json"});const a=document.createElement("a");
+  a.href=URL.createObjectURL(b);a.download="cap-dplus-favoris.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);};
 function startTrace(){PICKPTS=[];openSheet(null);status("");routeLayer.clearLayers();MODE="climb";$("traceBar").hidden=false;traceUpd();}
 function traceUpd(){routeLayer.clearLayers();if(PICKPTS.length)L.polyline(PICKPTS.map(p=>[p[1],p[0]]),{color:"#c8102e",weight:5,dashArray:"6 6"}).addTo(routeLayer);
   PICKPTS.forEach((p,i)=>L.circleMarker([p[1],p[0]],{radius:i?5:7,color:"#fff",weight:2,fillColor:"#c8102e",fillOpacity:1}).addTo(routeLayer));
