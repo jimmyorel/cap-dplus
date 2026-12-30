@@ -144,7 +144,7 @@ a{color:var(--down)}
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="itTrail" style="width:22px;min-height:22px;margin:0"> Sentiers en priorité (moins de route)</label>
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-weight:500"><input type="checkbox" id="itRep" style="width:22px;min-height:22px;margin:0"> Autoriser les allers-retours (côtes répétées)</label>
     <button id="itGo">Proposer des itinéraires</button>
-    <p class="note">Ordre de préférence : une boucle qui passe par les côtes, sinon une seule côte répétée, et en dernier recours deux côtes répétées. Tes favoris passent en premier.</p>
+    <p class="note">La distance est respectée en priorité, puis le D+. Sans aller-retour : une boucle par les côtes. Avec : la côte qui donne le plus de D+ par répétition (la plus raide), répétée autant que la distance le permet.</p>
     <div class="status" id="itStatus"></div>
     <div class="list" id="itList"></div>
     <div id="itBox" hidden>
@@ -711,31 +711,42 @@ $("itGo").onclick=async()=>{
         cands.push({type:"A",coords:cs,climbs:set.map(c=>({...c,reps:1})),reps:0});}catch(e){lastE=e.message;}}
     if(REP){ // B et C seulement si les allers-retours sont autorisés
     // B) une seule côte répétée
-    for(const c of top.slice(0,3)){status("Côte répétée…","itStatus");
+    // les côtes qui donnent le plus de D+ par km de répétition (raides), pas trop loin
+    const dens=c=>c.gain/c.len*(c.fav?1.15:1)*(TR?(c.trail?1.1:0.9):1)/(1+dist(S,c.coords[0])/4000);
+    const forB=[...cl].filter(c=>c.len>=60).sort((a,b)=>dens(b)-dens(a)).filter((c,i,a)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80)===i).slice(0,3);
+    for(const c of forB){status("Côte répétée…","itStatus");
       try{const go=await z3(await orsRoute([S,bot(c)]),"itStatus"),back=[...go].reverse();
-        const lk=kmOf(go)*2,ld=gainOf(go)+gainOf(back);let reps=Math.max(1,Math.ceil((D-ld)/c.gain));
-        let km=lk+reps*2*c.len/1000,pre=[];
-        if(km<T*0.85){try{pre=await z3(await orsRoute([S],{options:{round_trip:{length:Math.round((T-km)*1000),points:3,seed:cands.length+1}}}),"itStatus");}catch(e){lastE=e.message;}}
-        const up=c.coords,down=[...c.coords].reverse(),coords=[...pre,...go];for(let k=0;k<reps;k++)coords.push(...up,...down);coords.push(...back);
-        cands.push({type:"B",coords,climbs:[{...c,reps}],reps});}catch(e){lastE=e.message;}}
+        const lk=kmOf(go)*2,ld=gainOf(go)+gainOf(back),rk2=2*c.len/1000;
+        const need=Math.max(1,Math.ceil((D-ld)/c.gain)),fit=Math.max(1,Math.floor((T*1.05-lk)/rk2));
+        const reps=Math.min(need,fit);let km=lk+reps*rk2,pre=[];
+        if(km<T*0.9){try{pre=await z3(await orsRoute([S],{options:{round_trip:{length:Math.round((T-km)*1000),points:3,seed:cands.length+1}}}),"itStatus");}catch(e){lastE=e.message;}}
+        const {up,down}=onRoute(c,go.at(-1)[2]),coords=[...pre,...go];for(let k=0;k<reps;k++)coords.push(...up,...down);coords.push(...back);
+        cands.push({type:"B",coords,climbs:[{...c,reps}],reps,dp:gainOf(pre)+ld+reps*c.gain,short:reps<need});}catch(e){lastE=e.message;}}
     // C) deux côtes répétées, seulement si une seule demanderait beaucoup de répétitions
     const bestB=cands.filter(x=>x.type==="B").sort((a,b)=>a.reps-b.reps)[0];
-    if(!bestB||bestB.reps>12){const pair=[];for(let i=0;i<top.length&&!pair.length;i++)for(let j=i+1;j<top.length;j++)if(dist(tp(top[i]),bot(top[j]))<1500){pair.push(top[i],top[j]);break;}
+    if(!bestB||bestB.reps>12){const pair=[];for(let i=0;i<forB.length&&!pair.length;i++)for(let j=0;j<cl.length;j++){const o=cl[j];if(o!==forB[i]&&o.len>=60&&o.gain/o.len>0.03&&dist(o.coords[0],forB[i].coords[0])>80&&dist(tp(forB[i]),bot(o))<1500){pair.push(forB[i],o);break;}}
       if(pair.length){status("Deux côtes répétées…","itStatus");
         try{const [c1,c2]=pair,l1=await z3(await orsRoute([S,bot(c1)]),"itStatus"),l2=await z3(await orsRoute([bot(c1),bot(c2)]),"itStatus"),l3=await z3(await orsRoute([bot(c2),S]),"itStatus");
-          const ld=gainOf(l1)+gainOf(l2)+gainOf(l3),r=Math.max(1,Math.ceil((D-ld)/(c1.gain+c2.gain)));const coords=[...l1];
-          for(let k=0;k<r;k++)coords.push(...c1.coords,...[...c1.coords].reverse());coords.push(...l2);for(let k=0;k<r;k++)coords.push(...c2.coords,...[...c2.coords].reverse());coords.push(...l3);
-          cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r});}catch(e){lastE=e.message;}}}
+          const ld=gainOf(l1)+gainOf(l2)+gainOf(l3),lk=kmOf(l1)+kmOf(l2)+kmOf(l3),per=2*(c1.len+c2.len)/1000;
+          const need=Math.max(1,Math.ceil((D-ld)/(c1.gain+c2.gain))),r=Math.min(need,Math.max(1,Math.floor((T*1.05-lk)/per)));const coords=[...l1];
+          const a1=onRoute(c1,l1.at(-1)[2]),a2=onRoute(c2,l2.at(-1)[2]);
+          for(let k=0;k<r;k++)coords.push(...a1.up,...a1.down);coords.push(...l2);for(let k=0;k<r;k++)coords.push(...a2.up,...a2.down);coords.push(...l3);
+          cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r,dp:ld+r*(c1.gain+c2.gain),short:r<need});}catch(e){lastE=e.message;}}}
     }
     if(!cands.length)throw new Error(lastE||"Aucun itinéraire calculable (openrouteservice ?). Réessaie dans un instant.");
-    cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);
-      c.pen=Math.abs(c.km-T)/T+(D?Math.max(0,D-c.dp)/D+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.12,C:0.25})[c.type]+c.reps*0.004;});
+    cands.forEach(c=>{c.km=kmOf(c.coords);if(c.dp==null)c.dp=gainOf(c.coords);const dk=(c.km-T)/T;
+      c.pen=(dk>0.12?dk*4:Math.abs(dk))+(D?Math.max(0,D-c.dp)/D*1.5+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.1,C:0.18})[c.type]+c.reps*0.002;});
     ITS=cands.sort((a,b)=>a.pen-b.pen).slice(0,3);
+    const bestA=Math.max(0,...cands.filter(c=>c.type==="A").map(c=>c.dp));
+    let warn="";if(D&&ITS[0].dp<D*0.85){warn=bestA<D*0.6?`Sans aller-retour, le maximum autour de ce départ est d'environ ${bestA} m D+ en ${nf(T,0)} km.`:"";
+      warn+=cands.some(c=>c.short)?` ${D} m D+ en ${nf(T,0)} km : même en répétant la côte la plus raide, ça ne rentre pas. Pour ce volume, vise un terril ou les monts.`:(!REP?" Coche « Autoriser les allers-retours » pour t'en rapprocher.":"");}
     $("itList").innerHTML=ITS.map((c,i)=>`<div class="item" data-it="${i}"><div><b><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${["#ff5a1f","#2f86b8","#1f8a5b"][i]};margin-right:6px;vertical-align:-1px"></span>${nf(c.km,1)} km · ${c.dp} m D+</b><div class="k">${c.type==="A"?`Boucle sans aller-retour · ${c.climbs.length} côte${c.climbs.length>1?"s":""} sur le chemin`:c.climbs.map(x=>`${esc(x.name||"côte")} +${x.gain} m × ${x.reps}`).join(" · ")}</div></div><span class="tag" style="background:${c.type==="A"?"#1f8a5b":c.type==="B"?"#2f86b8":"#7a3fd0"}">${c.type==="A"?"boucle":c.type==="B"?"1 côte":"2 côtes"}</span></div>`).join("");
-    status(`${ITS.length} proposition${ITS.length>1?"s":""}, la meilleure en premier. Touche-en une.`,"itStatus");showIt(0);
+    status(`${warn?warn.trim()+" ":""}${ITS.length} proposition${ITS.length>1?"s":""}, la plus proche de ta demande en premier. Touche-en une.`,"itStatus");showIt(0);
   }catch(e){status(e.message||"Erreur","itStatus",true);}
   $("itGo").disabled=false;};
 const ITC=["#ff5a1f","#2f86b8","#1f8a5b"];
+function onRoute(c,z0){ // recale l'altitude de la côte (montre ou IGN) sur celle de l'approche, pour éviter un faux saut de D+
+  const off=(z0!=null&&c.coords[0][2]!=null)?z0-c.coords[0][2]:0,up=c.coords.map(p=>[p[0],p[1],p[2]==null?null:p[2]+off]);return {up,down:[...up].reverse()};}
 function showIt(i,fit=true){const c=ITS[i];if(!c)return;
   document.querySelectorAll("#itList .item").forEach((x,k)=>{x.style.outline=k===i?`3px solid ${ITC[k]}`:"";});
   routeLayer.clearLayers();
