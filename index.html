@@ -543,6 +543,7 @@ function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
   showSpot();openSheet("spotCard",true);$("btnClear").hidden=false;
+  if(!c.refined&&!c.src)refineClimb(c,"spotStatus").then(r=>{if(!SEL||favKey(SEL)!==favKey(c))return;Object.assign(SEL,{coords:r.coords,gain:r.gain,len:r.len,grade:r.grade,refined:true});showSpot();}).catch(()=>{});
   setTimeout(()=>map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[40,70],paddingBottomRight:[40,sheetPad()],maxZoom:Math.max(map.getZoom(),16)}),60);}
 function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":(c.steps?"Escaliers":"Côte")+(c.route?" · parcours balisé":""));$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
   if(c.coords.every(p=>p[2]!=null)){const g=cumUp(c.coords);if(g>0){c.gain=g;c.grade=g/c.len;}}$("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
@@ -670,7 +671,13 @@ $("btn3d").onclick=async()=>{try{status("Chargement de la 3D…");await loadML()
   $("v3dClose").onclick=()=>{m.remove();wrap.remove();};};
 
 /* ---------- itinéraire distance + D+ ---------- */
-async function z3(cs,el){ // altitudes IGN tous les ~20 m, interpolées entre
+function densify(cs,step=15){const out=[cs[0]];for(let i=1;i<cs.length;i++){const a=cs[i-1],b=cs[i],n=Math.floor(dist(a,b)/step);
+  for(let k=1;k<=n;k++){const t=k/(n+1);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]!=null&&b[2]!=null?a[2]+(b[2]-a[2])*t:null]);}out.push(b);}return out;}
+async function refineClimb(c,el){ // altitude IGN dense sur toute la côte (évite les segments longs sans point)
+  if(c.refined)return c;const coords=await z3(c.coords,el);const gain=cumUp(coords),len=Math.round(kmOf(coords)*1000);
+  return {...c,coords,gain,len,grade:gain/(len||1),refined:true};}
+async function z3(cs0,el){ // altitudes IGN tous les ~20 m, interpolées entre
+  const cs=densify(cs0,15);
   const d=[0];for(let i=1;i<cs.length;i++)d.push(d[i-1]+dist(cs[i-1],cs[i]));
   const idx=[0];for(let i=1;i<cs.length;i++)if(d[i]-d[idx[idx.length-1]]>=20||i===cs.length-1)idx.push(i);
   const z=await elevations(idx.map(i=>cs[i]),el);const out=cs.map(c=>[c[0],c[1],c[2]]);
@@ -713,7 +720,8 @@ $("itGo").onclick=async()=>{
     // B) une seule côte répétée
     // les côtes qui donnent le plus de D+ par km de répétition (raides), pas trop loin
     const dens=c=>c.gain/c.len*(c.fav?1.15:1)*(TR?(c.trail?1.1:0.9):1)/(1+dist(S,c.coords[0])/4000);
-    const forB=[...cl].filter(c=>c.len>=60).sort((a,b)=>dens(b)-dens(a)).filter((c,i,a)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80)===i).slice(0,3);
+    let forB=[...cl].filter(c=>c.len>=60).sort((a,b)=>dens(b)-dens(a)).filter((c,i,a)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80)===i).slice(0,6);
+    if(REP){status("Vérification des côtes (IGN)…","itStatus");{const r=[];for(const c of forB)r.push(await refineClimb(c,"itStatus").catch(()=>c));forB=r;}forB=forB.filter(c=>c.gain>=6).sort((a,b)=>dens(b)-dens(a)).slice(0,3);}
     for(const c of forB){status("Côte répétée…","itStatus");
       try{const go=await z3(await orsRoute([S,bot(c)]),"itStatus"),back=[...go].reverse();
         const lk=kmOf(go)*2,ld=gainOf(go)+gainOf(back),rk2=2*c.len/1000;
@@ -721,20 +729,20 @@ $("itGo").onclick=async()=>{
         const reps=Math.min(need,fit);let km=lk+reps*rk2,pre=[];
         if(km<T*0.9){try{pre=await z3(await orsRoute([S],{options:{round_trip:{length:Math.round((T-km)*1000),points:3,seed:cands.length+1}}}),"itStatus");}catch(e){lastE=e.message;}}
         const {up,down}=onRoute(c,go.at(-1)[2]),coords=[...pre,...go];for(let k=0;k<reps;k++)coords.push(...up,...down);coords.push(...back);
-        cands.push({type:"B",coords,climbs:[{...c,reps}],reps,dp:gainOf(pre)+ld+reps*c.gain,short:reps<need});}catch(e){lastE=e.message;}}
+        cands.push({type:"B",coords,climbs:[{...c,reps}],reps,short:reps<need});}catch(e){lastE=e.message;}}
     // C) deux côtes répétées, seulement si une seule demanderait beaucoup de répétitions
     const bestB=cands.filter(x=>x.type==="B").sort((a,b)=>a.reps-b.reps)[0];
     if(!bestB||bestB.reps>12){const pair=[];for(let i=0;i<forB.length&&!pair.length;i++)for(let j=0;j<cl.length;j++){const o=cl[j];if(o!==forB[i]&&o.len>=60&&o.gain/o.len>0.03&&dist(o.coords[0],forB[i].coords[0])>80&&dist(tp(forB[i]),bot(o))<1500){pair.push(forB[i],o);break;}}
       if(pair.length){status("Deux côtes répétées…","itStatus");
-        try{const [c1,c2]=pair,l1=await z3(await orsRoute([S,bot(c1)]),"itStatus"),l2=await z3(await orsRoute([bot(c1),bot(c2)]),"itStatus"),l3=await z3(await orsRoute([bot(c2),S]),"itStatus");
+        try{const c1=await refineClimb(pair[0],"itStatus").catch(()=>pair[0]),c2=await refineClimb(pair[1],"itStatus").catch(()=>pair[1]),l1=await z3(await orsRoute([S,bot(c1)]),"itStatus"),l2=await z3(await orsRoute([bot(c1),bot(c2)]),"itStatus"),l3=await z3(await orsRoute([bot(c2),S]),"itStatus");
           const ld=gainOf(l1)+gainOf(l2)+gainOf(l3),lk=kmOf(l1)+kmOf(l2)+kmOf(l3),per=2*(c1.len+c2.len)/1000;
           const need=Math.max(1,Math.ceil((D-ld)/(c1.gain+c2.gain))),r=Math.min(need,Math.max(1,Math.floor((T*1.05-lk)/per)));const coords=[...l1];
           const a1=onRoute(c1,l1.at(-1)[2]),a2=onRoute(c2,l2.at(-1)[2]);
           for(let k=0;k<r;k++)coords.push(...a1.up,...a1.down);coords.push(...l2);for(let k=0;k<r;k++)coords.push(...a2.up,...a2.down);coords.push(...l3);
-          cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r,dp:ld+r*(c1.gain+c2.gain),short:r<need});}catch(e){lastE=e.message;}}}
+          cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r,short:r<need});}catch(e){lastE=e.message;}}}
     }
     if(!cands.length)throw new Error(lastE||"Aucun itinéraire calculable (openrouteservice ?). Réessaie dans un instant.");
-    cands.forEach(c=>{c.km=kmOf(c.coords);if(c.dp==null)c.dp=gainOf(c.coords);const dk=(c.km-T)/T;
+    cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);const dk=(c.km-T)/T;
       c.pen=(dk>0.12?dk*4:Math.abs(dk))+(D?Math.max(0,D-c.dp)/D*1.5+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.1,C:0.18})[c.type]+c.reps*0.002;});
     ITS=cands.sort((a,b)=>a.pen-b.pen).slice(0,3);
     const bestA=Math.max(0,...cands.filter(c=>c.type==="A").map(c=>c.dp));
