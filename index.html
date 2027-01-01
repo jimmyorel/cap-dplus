@@ -581,8 +581,8 @@ function profI(host,cs,color="#ff5a1f"){const el=typeof host==="string"?$(host):
   svg.addEventListener("pointermove",e=>{if(on){show(at(e));e.preventDefault();}});
   const end=()=>{on=false;};svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);}
 function hideScrub(){if(scrubM&&map.hasLayer(scrubM))map.removeLayer(scrubM);}
-function openDock(){$("sheet").hidden=true;$("dock").hidden=false;setTimeout(placeOver,0);}
-function closeDock(keep){$("dock").hidden=true;hideScrub();if(!keep)setTimeout(placeOver,0);}
+function openDock(){$("sheet").hidden=true;$("dock").hidden=false;[spotsLayer,favLayer].forEach(l=>{if(map.hasLayer(l))map.removeLayer(l);});setTimeout(placeOver,0);}
+function closeDock(keep){const was=!$("dock").hidden;$("dock").hidden=true;hideScrub();if(was)[spotsLayer,favLayer].forEach(l=>{if(!map.hasLayer(l))l.addTo(map);});if(!keep)setTimeout(placeOver,0);}
 function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
@@ -813,10 +813,11 @@ function showIt(i,fit=true,dock=true){const c=ITS[i];if(!c)return;
   {const ll=c.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#fff",weight:10,opacity:.9}).addTo(routeLayer);L.polyline(ll,{color:ITC[i],weight:6}).addTo(routeLayer);}
   c.climbs.forEach((x,k)=>{const ll=x.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#c8102e",weight:8}).addTo(routeLayer);
     L.circleMarker(ll[0],{radius:6,color:"#fff",weight:2,fillColor:"#c8102e",fillOpacity:1}).addTo(routeLayer).bindTooltip(`${x.name?esc(x.name)+" · ":""}+${x.gain} m${x.reps>1?" × "+x.reps:""}`,{permanent:true,direction:"top",offset:[0,-6]});});
-  if(fit)map.fitBounds(L.polyline(ITS.flatMap(o=>o.coords).map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,70],paddingBottomRight:[30,sheetPad()],maxZoom:16});
+  if(fit&&!dock)map.fitBounds(L.polyline(ITS.flatMap(o=>o.coords).map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,70],paddingBottomRight:[30,sheetPad()],maxZoom:16});
   ROUTE={coords:c.coords,reps:c.reps,km:c.km,dp:c.dp,name:c.type==="A"?"Boucle":"Côtes"};
   $("dockTitle").innerHTML=`<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${ITC[i]};margin-right:6px"></span>${nf(c.km,1)} km · ${c.dp} m D+`;
-  profI("dockProf",c.coords,ITC[i]);hideScrub();if(dock)openDock();}
+  profI("dockProf",c.coords,ITC[i]);hideScrub();
+  if(dock){openDock();setTimeout(()=>map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[24,150],paddingBottomRight:[24,sheetPad()+50],maxZoom:17}),60);}}
 $("itList").addEventListener("click",e=>{const x=e.target.closest("[data-it]");if(x)showIt(+x.dataset.it);});
 $("itGpx").onclick=()=>exportGpx("itStatus");
 $("dockGpx").onclick=()=>exportGpx("itStatus");
