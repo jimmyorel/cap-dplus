@@ -81,6 +81,15 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--up);outline-off
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mut)}
 .legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:5px;vertical-align:3px}
 svg.prof{width:100%;height:70px}
+.pi{position:relative;touch-action:none;user-select:none;-webkit-user-select:none}
+.pi svg{width:100%;height:96px;display:block}
+.pi .rd{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);margin-top:2px;font-variant-numeric:tabular-nums}
+.pi .rd b{color:var(--ink);font-weight:600}
+#dock{position:fixed;left:0;right:0;bottom:0;z-index:1000;background:var(--card);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px #0004;padding:10px 14px calc(12px + env(safe-area-inset-bottom))}
+#dock .in{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:6px}
+#dock .top{display:flex;align-items:center;gap:8px}
+#dock .top b{flex:1;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dock button{min-height:38px;padding:4px 12px}
 #edSvg{width:100%;height:150px;touch-action:none;background:var(--bg);border-radius:10px;cursor:ew-resize}
 #v3d{position:fixed;inset:0;z-index:2000;background:#000;display:flex;flex-direction:column}
 #v3d .bar{display:flex;gap:8px;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:var(--night);color:#fff;flex-wrap:wrap}
@@ -109,6 +118,10 @@ a{color:var(--down)}
 </div>
 </div>
 
+<div id="dock" hidden><div class="in">
+  <div class="top"><button class="ghost" id="dockBack" aria-label="Revenir aux propositions">‹ Liste</button><b id="dockTitle"></b><button id="dockGpx">GPX ↗</button></div>
+  <div id="dockProf"></div>
+</div></div>
 <div id="sheet" hidden>
   <button class="grab" id="grab" aria-label="Réduire ou agrandir le panneau"></button>
   <section id="spotCard" hidden>
@@ -194,8 +207,8 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const LS={get(k,d){try{const v=localStorage.getItem("capdplus."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("capdplus."+k,JSON.stringify(v))}catch(e){}}};
 const ORS="https://api.heigit.org/openrouteservice",PELIAS="https://api.heigit.org/pelias/v1";
 const status=(t,el="status",err)=>{const x=$(el);if(err&&/did not match the expected pattern|Unexpected token|JSON/i.test(t))t="Un service de carte a renvoyé une réponse illisible (souvent saturé). Réessaie dans un instant.";x.textContent=t;x.classList.toggle("err",!!err);};
-function placeOver(){const sh=$("sheet");$("over").style.bottom=sh.hidden?"":(sh.offsetHeight+10)+"px";}
-function openSheet(id,min){const sh=$("sheet");["spotCard","favPanel","filtPanel","itinPanel"].forEach(x=>$(x).hidden=x!==id);sh.hidden=!id;sh.classList.toggle("min",!!min);
+function placeOver(){const sh=$("sheet"),dk=$("dock");const h=!dk.hidden?dk.offsetHeight:sh.hidden?0:sh.offsetHeight;$("over").style.bottom=h?(h+10)+"px":"";}
+function openSheet(id,min){const sh=$("sheet");if(id)closeDock(true);["spotCard","favPanel","filtPanel","itinPanel"].forEach(x=>$(x).hidden=x!==id);sh.hidden=!id;sh.classList.toggle("min",!!min);
   sh.style.setProperty("--minh",id==="spotCard"?"178px":"92px");if(id)sh.scrollTop=0;setTimeout(placeOver,0);}
 window.addEventListener("resize",placeOver);const sheetRO=new ResizeObserver(placeOver);sheetRO.observe($("sheet"));
 // Glisser le panneau : il suit le doigt, puis se cale réduit ou agrandi
@@ -208,7 +221,7 @@ function gEnd(e){if(gY==null)return;const sh=$("sheet");sh.classList.remove("dra
   if(!gMoved)sh.classList.toggle("min");else{const h=sh.offsetHeight;sh.classList.toggle("min",h<(sheetMinH()+sheetMaxH())/2);}
   sh.style.maxHeight="";gY=null;sh.scrollTop=0;setTimeout(placeOver,200);}
 ["grab"].forEach(id=>{const g=$(id);g.addEventListener("pointerdown",gStart);g.addEventListener("pointermove",gMove);g.addEventListener("pointerup",gEnd);g.addEventListener("pointercancel",gEnd);});
-const sheetPad=()=>$("sheet").hidden?20:$("sheet").offsetHeight+20;
+const sheetPad=()=>!$("dock").hidden?$("dock").offsetHeight+20:$("sheet").hidden?20:$("sheet").offsetHeight+20;
 document.addEventListener("click",e=>{if(e.target.closest("[data-closesheet]"))openSheet(null);});
 const R=6371000,rad=Math.PI/180;
 function dist(a,b){const d=Math.sin((b[1]-a[1])*rad/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin((b[0]-a[0])*rad/2)**2;return 2*R*Math.asin(Math.sqrt(d));}
@@ -550,6 +563,26 @@ function prof(cs){const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2)ret
   let d=[0],t=0;for(let i=1;i<cs.length;i++){t+=dist(cs[i-1],cs[i]);d.push(t);}if(!t)return "";
   const pts=cs.map((c,i)=>`${(d[i]/t*300).toFixed(1)},${(66-((c[2]??mn)-mn)/((mx-mn)||1)*58).toFixed(1)}`).join(" ");
   return `<svg class="prof" viewBox="0 0 300 70" preserveAspectRatio="none" aria-label="Profil : de ${nf(mn)} à ${nf(mx)} m"><polyline points="0,70 ${pts} 300,70" fill="#ff5a1f33" stroke="#ff5a1f" stroke-width="1.5"/></svg><div class="note">${nf(mn)} m → ${nf(mx)} m</div>`;}
+/* profil interactif : glisser le doigt sur la courbe déplace un point sur la carte */
+let scrubM=null;
+function profI(host,cs,color="#ff5a1f"){const el=typeof host==="string"?$(host):host;const zs=cs.map(c=>c[2]).filter(v=>v!=null);if(zs.length<2||!el){if(el)el.innerHTML="";return;}
+  const mn=Math.min(...zs),mx=Math.max(...zs),rg=(mx-mn)||1;const d=[0];for(let i=1;i<cs.length;i++)d.push(d[i-1]+dist(cs[i-1],cs[i]));const T=d[d.length-1]||1;
+  const W=300,H=96,X=v=>(v/T*W),Y=z=>(H-6-((z??mn)-mn)/rg*(H-16));
+  const step=Math.max(1,Math.floor(cs.length/600));let pts="";for(let i=0;i<cs.length;i+=step)pts+=`${X(d[i]).toFixed(1)},${Y(cs[i][2]).toFixed(1)} `;pts+=`${W},${Y(cs[cs.length-1][2]).toFixed(1)}`;
+  el.className="pi";el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Profil : de ${nf(mn)} à ${nf(mx)} m, glisse le doigt pour suivre sur la carte"><polyline points="0,${H} ${pts} ${W},${H}" fill="${color}33" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/><line class="cx" x1="-5" x2="-5" y1="0" y2="${H}" stroke="#13202b" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg><div class="rd"><span>0 km</span><span class="info">${nf(mn)} m → ${nf(mx)} m · glisse sur la courbe</span><span>${nf(T/1000,1)} km</span></div>`;
+  const svg=el.querySelector("svg"),cx=el.querySelector(".cx"),info=el.querySelector(".info");
+  const at=ev=>{const r=svg.getBoundingClientRect(),x=Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width))*T;let lo=0,hi=d.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(d[m]<x)lo=m;else hi=m;}return x-d[lo]<d[hi]-x?lo:hi;};
+  const show=i=>{const p=cs[i];cx.setAttribute("x1",X(d[i]));cx.setAttribute("x2",X(d[i]));
+    const j=Math.min(cs.length-1,i+Math.max(1,Math.round(40/((T/cs.length)||1)))),k=Math.max(0,i-Math.max(1,Math.round(40/((T/cs.length)||1))));const g=(d[j]-d[k])?((cs[j][2]??0)-(cs[k][2]??0))/(d[j]-d[k])*100:0;
+    info.innerHTML=`<b>${nf(d[i]/1000,2)} km</b> · ${nf(p[2]??0)} m · ${g>=0?"+":""}${nf(g)} %`;
+    if(!scrubM)scrubM=L.circleMarker([p[1],p[0]],{radius:8,color:"#fff",weight:3,fillColor:"#13202b",fillOpacity:1,interactive:false}).addTo(map);else{scrubM.setLatLng([p[1],p[0]]);if(!map.hasLayer(scrubM))scrubM.addTo(map);}
+    const b=map.getBounds();if(b&&b.contains&&!b.contains([p[1],p[0]]))map.panTo([p[1],p[0]],{animate:false});};
+  let on=false;svg.addEventListener("pointerdown",e=>{on=true;try{svg.setPointerCapture(e.pointerId);}catch(x){}show(at(e));e.preventDefault();});
+  svg.addEventListener("pointermove",e=>{if(on){show(at(e));e.preventDefault();}});
+  const end=()=>{on=false;};svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);}
+function hideScrub(){if(scrubM&&map.hasLayer(scrubM))map.removeLayer(scrubM);}
+function openDock(){$("sheet").hidden=true;$("dock").hidden=false;setTimeout(placeOver,0);}
+function closeDock(keep){$("dock").hidden=true;hideScrub();if(!keep)setTimeout(placeOver,0);}
 function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(x=>favKey(x)===favKey(c));if(f)SEL.name=f.name;
   routeLayer.clearLayers();$("routeBox").hidden=true;status("","spotStatus");
   L.polyline(c.coords.map(p=>[p[1],p[0]]),{color:"#13202b",weight:3,dashArray:"4 6"}).addTo(routeLayer);
@@ -557,7 +590,7 @@ function selectSpot(c){if(ED)closeEd();SEL={...c,fav:isFav(c)};const f=FAV.find(
   if(!c.refined&&!c.src)refineClimb(c,"spotStatus").then(r=>{if(!SEL||favKey(SEL)!==favKey(c))return;Object.assign(SEL,{coords:r.coords,gain:r.gain,len:r.len,grade:r.grade,refined:true});showSpot();}).catch(()=>{});
   setTimeout(()=>map.fitBounds(L.polyline(c.coords.map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[40,70],paddingBottomRight:[40,sheetPad()],maxZoom:Math.max(map.getZoom(),16)}),60);}
 function showSpot(){const c=SEL;$("spotTitle").textContent=c.name||(c.relief?({ok:"Pente hors chemin",inconnu:"Pente hors chemin · accès à vérifier",exclu:"Pente hors chemin · zone a priori interdite"})[c.acc]||"Pente hors chemin":(c.steps?"Escaliers":"Côte")+(c.route?" · parcours balisé":""));$("btnFav").textContent=c.fav?"★ Favori":"☆ Favori";$("btnFav").setAttribute("aria-pressed",String(!!c.fav));
-  if(c.coords.every(p=>p[2]!=null)){const g=cumUp(c.coords);if(g>0){c.gain=g;c.grade=g/c.len;}}$("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;$("spotProf").innerHTML=prof(c.coords);
+  if(c.coords.every(p=>p[2]!=null)){const g=cumUp(c.coords);if(g>0){c.gain=g;c.grade=g/c.len;}}$("kGain").textContent=`+${c.gain} m`;$("kLen").textContent=`${c.len} m`;$("kGrade").textContent=`${nf(c.grade*100)} %`;profI("spotProf",c.coords);
   $("tgtDp").value=LS.get("tgt",300);$("maxKm").value=LS.get("maxkm","");}
 $("tgtDp").addEventListener("input",()=>LS.set("tgt",+$("tgtDp").value||0));$("maxKm").addEventListener("input",()=>LS.set("maxkm",$("maxKm").value));
 
@@ -730,7 +763,9 @@ $("itGo").onclick=async()=>{
     if(REP){ // B et C seulement si les allers-retours sont autorisés
     // B) une seule côte répétée
     // les côtes qui donnent le plus de D+ par km de répétition (raides), pas trop loin
-    const dens=c=>c.gain/c.len*(c.fav?1.15:1)*(TR?(c.trail?1.1:0.9):1)/(1+dist(S,c.coords[0])/4000);
+    // D+ par km de répétition, avec un bonus pour les montées longues (moins de répétitions), si pas trop faibles (<5 %) ni trop longues
+    const dens=c=>{const g=c.gain/c.len,rk=2*c.len/1000;if(g<0.05||rk>T*0.35)return 0.0001*g;
+      return g*Math.pow(Math.min(c.gain,70)/70,0.45)*(c.fav?1.15:1)*(TR?(c.trail?1.1:0.9):1)/(1+dist(S,c.coords[0])/4000);};
     const uniq=a=>a.filter((c,i)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80&&dist(tp(o),tp(c))<80)===i);
     const near=cl.filter(c=>c.len>=60&&dist(S,c.coords[0])<=Math.max(2500,T*250));
     let forB=uniq([...[...near].sort((a,b)=>dens(b)-dens(a)).slice(0,4),...[...near].sort((a,b)=>b.gain-a.gain).slice(0,4)]);
@@ -756,20 +791,20 @@ $("itGo").onclick=async()=>{
     }
     if(!cands.length)throw new Error(lastE||"Aucun itinéraire calculable (openrouteservice ?). Réessaie dans un instant.");
     cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);const dk=(c.km-T)/T;
-      c.pen=(dk>0.12?dk*4:Math.abs(dk))+(D?Math.max(0,D-c.dp)/D*1.5+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.1,C:0.18})[c.type]+c.reps*0.012;});
+      c.pen=(dk>0.12?dk*4:Math.abs(dk))+(D?Math.max(0,D-c.dp)/D*1.5+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.1,C:0.18})[c.type]+c.reps*0.015;});
     ITS=cands.sort((a,b)=>a.pen-b.pen).slice(0,3);
     const bestA=Math.max(0,...cands.filter(c=>c.type==="A").map(c=>c.dp));
     let warn="";if(D&&ITS[0].dp<D*0.85){warn=bestA<D*0.6?`Sans aller-retour, le maximum autour de ce départ est d'environ ${bestA} m D+ en ${nf(T,0)} km.`:"";
       warn+=cands.some(c=>c.short)?` ${D} m D+ en ${nf(T,0)} km : même en répétant la côte la plus raide, ça ne rentre pas. Pour ce volume, vise un terril ou les monts.`:(!REP?" Coche « Autoriser les allers-retours » pour t'en rapprocher.":"");}
     $("itList").innerHTML=ITS.map((c,i)=>`<div class="item" data-it="${i}"><div><b><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${["#ff5a1f","#2f86b8","#1f8a5b"][i]};margin-right:6px;vertical-align:-1px"></span>${nf(c.km,1)} km · ${c.dp} m D+</b><div class="k">${c.type==="A"?`Boucle sans aller-retour · ${c.climbs.length} côte${c.climbs.length>1?"s":""} sur le chemin`:c.climbs.map(x=>`${esc(x.name||"côte")} +${x.gain} m × ${x.reps}`).join(" · ")}</div></div><span class="tag" style="background:${c.type==="A"?"#1f8a5b":c.type==="B"?"#2f86b8":"#7a3fd0"}">${c.type==="A"?"boucle":c.type==="B"?"1 côte":"2 côtes"}</span></div>`).join("");
     if(ALT_BAD)warn="⚠ Le service d'altitude IGN n'a pas répondu : altitudes approximatives (elles comptent les arbres), le D+ peut être faux. Relance dans une minute. "+warn;
-    status(`${warn?warn.trim()+" ":""}${ITS.length} proposition${ITS.length>1?"s":""}, la plus proche de ta demande en premier. Touche-en une.`,"itStatus");showIt(0);
+    status(`${warn?warn.trim()+" ":""}${ITS.length} proposition${ITS.length>1?"s":""}, la plus proche de ta demande en premier. Touche-en une pour voir son profil.`,"itStatus");showIt(0,true,false);
   }catch(e){status(e.message||"Erreur","itStatus",true);}
   $("itGo").disabled=false;};
 const ITC=["#ff5a1f","#2f86b8","#1f8a5b"];
 function onRoute(c,z0){ // recale l'altitude de la côte (montre ou IGN) sur celle de l'approche, pour éviter un faux saut de D+
   const off=(z0!=null&&c.coords[0][2]!=null)?z0-c.coords[0][2]:0,up=c.coords.map(p=>[p[0],p[1],p[2]==null?null:p[2]+off]);return {up,down:[...up].reverse()};}
-function showIt(i,fit=true){const c=ITS[i];if(!c)return;
+function showIt(i,fit=true,dock=true){const c=ITS[i];if(!c)return;
   document.querySelectorAll("#itList .item").forEach((x,k)=>{x.style.outline=k===i?`3px solid ${ITC[k]}`:"";});
   routeLayer.clearLayers();
   ITS.forEach((o,k)=>{if(k===i)return;const ll=o.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#fff",weight:7,opacity:.7}).addTo(routeLayer);
@@ -779,9 +814,13 @@ function showIt(i,fit=true){const c=ITS[i];if(!c)return;
   c.climbs.forEach((x,k)=>{const ll=x.coords.map(p=>[p[1],p[0]]);L.polyline(ll,{color:"#c8102e",weight:8}).addTo(routeLayer);
     L.circleMarker(ll[0],{radius:6,color:"#fff",weight:2,fillColor:"#c8102e",fillOpacity:1}).addTo(routeLayer).bindTooltip(`${x.name?esc(x.name)+" · ":""}+${x.gain} m${x.reps>1?" × "+x.reps:""}`,{permanent:true,direction:"top",offset:[0,-6]});});
   if(fit)map.fitBounds(L.polyline(ITS.flatMap(o=>o.coords).map(p=>[p[1],p[0]])).getBounds(),{paddingTopLeft:[30,70],paddingBottomRight:[30,sheetPad()],maxZoom:16});
-  ROUTE={coords:c.coords,reps:c.reps,km:c.km,dp:c.dp,name:c.type==="A"?"Boucle":"Côtes"};$("itProf").innerHTML=prof(c.coords);$("itBox").hidden=false;}
+  ROUTE={coords:c.coords,reps:c.reps,km:c.km,dp:c.dp,name:c.type==="A"?"Boucle":"Côtes"};
+  $("dockTitle").innerHTML=`<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${ITC[i]};margin-right:6px"></span>${nf(c.km,1)} km · ${c.dp} m D+`;
+  profI("dockProf",c.coords,ITC[i]);hideScrub();if(dock)openDock();}
 $("itList").addEventListener("click",e=>{const x=e.target.closest("[data-it]");if(x)showIt(+x.dataset.it);});
 $("itGpx").onclick=()=>exportGpx("itStatus");
+$("dockGpx").onclick=()=>exportGpx("itStatus");
+$("dockBack").onclick=()=>{closeDock(true);openSheet("itinPanel");};
 
 $("zoneClear").onclick=()=>{ZC=[];saveZones();updZoneInfo();SPOTS=[];drawSpots();};
 // au démarrage : afficher les côtes déjà connues
