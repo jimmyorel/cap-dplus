@@ -348,13 +348,16 @@ async function scanClimbs(b,el="status"){
   status(big?"Chemins OpenStreetMap… (grande zone, 1 à 2 minutes)":"Chemins OpenStreetMap…",el);
   const bb=`${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`;
   const hw=big?"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|tertiary":"path|footway|track|steps|pedestrian|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary";
-  const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["access"!~"private|no"]["footway"!~"sidewalk|crossing|traffic_island"]["service"!~"parking_aisle|drive-through|driveway"]["area"!="yes"](${bb});way["highway"]["golf"](${bb}););out geom;(way["highway"~"^(motorway|trunk|primary|motorway_link|trunk_link|primary_link)$"](${bb});way["landuse"~"^(retail|commercial|industrial|construction|railway)$"](${bb});way["amenity"="parking"]["parking"~"multi-storey|surface|underground"](${bb});way["leisure"="stadium"](${bb});way["railway"~"^(rail|light_rail|subway)$"](${bb});way["building"~"^(stadium|retail|commercial|industrial|parking|train_station)$"](${bb}););out geom qt;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
+  const q=`[out:json][timeout:90][maxsize:200000000];(way["highway"~"^(${hw})$"]["foot"!~"^(no|private)$"]["footway"!~"sidewalk|crossing|traffic_island"]["service"!~"parking_aisle|drive-through|driveway"]["area"!="yes"](${bb});way["highway"]["golf"](${bb}););out geom;(way["highway"~"^(motorway|trunk|primary|motorway_link|trunk_link|primary_link)$"](${bb});way["landuse"~"^(retail|commercial|industrial|construction|railway)$"](${bb});way["amenity"="parking"]["parking"~"multi-storey|surface|underground"](${bb});way["leisure"="stadium"](${bb});way["railway"~"^(rail|light_rail|subway)$"](${bb});way["building"~"^(stadium|retail|commercial|industrial|parking|train_station)$"](${bb}););out geom qt;rel["route"~"^(hiking|running|foot|fitness_trail|nordic_walking)$"](${bb});out body;`;
   const r=await overpass(q,el);
   if(!r.ok)throw new Error("OpenStreetMap est saturé ("+r.status+"), réessaie dans une minute.");
   const j=r.j;
   const isCtx=t=>!!(t&&(/^(motorway|trunk|primary)/.test(t.highway||"")||t.railway||t.landuse||t.amenity||t.leisure||t.building));
   const ctx=(j.elements||[]).filter(e=>e.type==="way"&&e.geometry&&isCtx(e.tags));
-  const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes&&!isCtx(w.tags)),use=new Map();
+  // accès à pied : on écarte ce qui est privé, interdit aux piétons ou réservé (agricole, forestier, clients…) sauf si foot=yes
+  const footOk=t=>{t=t||{};if(/^(no|private|use_sidepath)$/.test(t.foot||""))return false;if(/^(yes|designated|permissive)$/.test(t.foot||""))return true;
+    return !/^(private|no|agricultural|forestry|delivery|customers|military|permit)$/.test(t.access||"");};
+  const ways=(j.elements||[]).filter(w=>w.geometry&&w.nodes&&!isCtx(w.tags)&&footOk(w.tags)),use=new Map();
   ways.forEach(w=>w.nodes.forEach((id,i)=>use.set(id,(use.get(id)||0)+(i===0||i===w.nodes.length-1?2:1))));
   const nodes=new Map(),edges=[];
   const RW=new Set();(j.elements||[]).filter(e=>e.type==="relation").forEach(r=>(r.members||[]).forEach(m=>{if(m.type==="way")RW.add(m.ref);}));
@@ -378,7 +381,7 @@ async function scanClimbs(b,el="status"){
     c.urban=!c.route&&(nearRd>=0.5||inU>=0.5);});
   return {big,list:list.sort((a,b)=>(a.urban-b.urban)||(b.route-a.route)||(b.gain-a.gain)).slice(0,big?60:40)};}
 /* ---------- mémoire des zones déjà explorées ---------- */
-let ZC=LS.get("zones",[]).filter(z=>z.v===3);const ZTTL=90*864e5;
+let ZC=LS.get("zones",[]).filter(z=>z.v===4);const ZTTL=90*864e5;
 const bbArr=b=>[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()];
 const slim=c=>({coords:c.coords.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6),p[2]==null?null:Math.round(p[2]*10)/10]),gain:c.gain,len:c.len,grade:+c.grade.toFixed(4),steps:!!c.steps,route:!!c.route,urban:!!c.urban,trail:!!c.trail});
 const inBox=(p,a)=>p[0]>=a[0]&&p[0]<=a[2]&&p[1]>=a[1]&&p[1]<=a[3];
@@ -387,7 +390,7 @@ function saveZones(){let tries=0;while(tries++<50){try{localStorage.setItem("cap
 async function cachedScan(b,el,force){const a=bbArr(b),z=force?null:zoneFor(a);
   if(z)return {big:z.big,list:z.list.filter(c=>c.coords.some(p=>inBox(p,a))),cached:z};
   const res=await scanClimbs(b,el);
-  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({v:3,b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
+  ZC=ZC.filter(o=>!(o.b[0]>=a[0]&&o.b[1]>=a[1]&&o.b[2]<=a[2]&&o.b[3]<=a[3]));ZC.push({v:4,b:a,t:Date.now(),big:res.big,list:res.list.map(slim)});saveZones();updZoneInfo();
   return res;}
 function memorySpots(){const out=[];ZC.filter(z=>Date.now()-z.t<ZTTL).forEach(z=>z.list.forEach(c=>{if(!out.some(o=>dist(o.coords[0],c.coords[0])<25&&dist(o.coords[o.coords.length-1],c.coords[c.coords.length-1])<25))out.push(c);}));return out;}
 function updZoneInfo(){const n=ZC.length;$("zoneInfo").textContent=n?`${n} zone${n>1?"s":""} en mémoire (${memorySpots().length} côtes).`:"Aucune zone en mémoire.";}
@@ -728,8 +731,10 @@ $("itGo").onclick=async()=>{
     // B) une seule côte répétée
     // les côtes qui donnent le plus de D+ par km de répétition (raides), pas trop loin
     const dens=c=>c.gain/c.len*(c.fav?1.15:1)*(TR?(c.trail?1.1:0.9):1)/(1+dist(S,c.coords[0])/4000);
-    let forB=[...cl].filter(c=>c.len>=60).sort((a,b)=>dens(b)-dens(a)).filter((c,i,a)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80)===i).slice(0,6);
-    if(REP){status("Vérification des côtes (IGN)…","itStatus");{const r=[];for(const c of forB)r.push(await refineClimb(c,"itStatus").catch(()=>c));forB=r;}forB=forB.filter(c=>c.gain>=6).sort((a,b)=>dens(b)-dens(a)).slice(0,3);}
+    const uniq=a=>a.filter((c,i)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80&&dist(tp(o),tp(c))<80)===i);
+    const near=cl.filter(c=>c.len>=60&&dist(S,c.coords[0])<=Math.max(2500,T*250));
+    let forB=uniq([...[...near].sort((a,b)=>dens(b)-dens(a)).slice(0,4),...[...near].sort((a,b)=>b.gain-a.gain).slice(0,4)]);
+    if(REP){status("Vérification des côtes (IGN)…","itStatus");{const r=[];for(const c of forB)r.push(await refineClimb(c,"itStatus").catch(()=>c));forB=r;}forB=forB.filter(c=>c.gain>=6);const big=[...forB].sort((a,b)=>b.gain-a.gain);forB=uniq([...[...forB].sort((a,b)=>dens(b)-dens(a)).slice(0,2),...big.slice(0,3)]).slice(0,5);}
     for(const c of forB){status("Côte répétée…","itStatus");
       try{const go=await z3(await orsRoute([S,bot(c)]),"itStatus"),back=[...go].reverse();
         const lk=kmOf(go)*2,ld=gainOf(go)+gainOf(back),rk2=2*c.len/1000;
@@ -751,7 +756,7 @@ $("itGo").onclick=async()=>{
     }
     if(!cands.length)throw new Error(lastE||"Aucun itinéraire calculable (openrouteservice ?). Réessaie dans un instant.");
     cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);const dk=(c.km-T)/T;
-      c.pen=(dk>0.12?dk*4:Math.abs(dk))+(D?Math.max(0,D-c.dp)/D*1.5+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.1,C:0.18})[c.type]+c.reps*0.002;});
+      c.pen=(dk>0.12?dk*4:Math.abs(dk))+(D?Math.max(0,D-c.dp)/D*1.5+Math.max(0,c.dp-D)/D*0.3:0)+({A:0,B:0.1,C:0.18})[c.type]+c.reps*0.012;});
     ITS=cands.sort((a,b)=>a.pen-b.pen).slice(0,3);
     const bestA=Math.max(0,...cands.filter(c=>c.type==="A").map(c=>c.dp));
     let warn="";if(D&&ITS[0].dp<D*0.85){warn=bestA<D*0.6?`Sans aller-retour, le maximum autour de ce départ est d'environ ${bestA} m D+ en ${nf(T,0)} km.`:"";
