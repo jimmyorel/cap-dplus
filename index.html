@@ -774,20 +774,24 @@ $("itGo").onclick=async()=>{
       try{const go=await z3(await orsRoute([S,bot(c)]),"itStatus"),back=[...go].reverse();
         const lk=kmOf(go)*2,ld=gainOf(go)+gainOf(back),rk2=2*c.len/1000;
         const need=Math.max(1,Math.ceil((D-ld)/c.gain)),fit=Math.max(1,Math.floor((T+1-lk)/rk2));
-        const reps=Math.min(need,fit);let km=lk+reps*rk2,pre=[];
+        let reps=Math.min(need,fit);let km=lk+reps*rk2,pre=[];
         if(km<T-1){try{pre=await z3(await orsRoute([S],{options:{round_trip:{length:Math.round((T-km)*1000),points:3,seed:cands.length+1}}}),"itStatus");}catch(e){lastE=e.message;}}
-        const {up,down}=onRoute(c,go.at(-1)[2]),coords=[...pre,...go];for(let k=0;k<reps;k++)coords.push(...up,...down);coords.push(...back);
-        cands.push({type:"B",coords,climbs:[{...c,reps}],reps,short:reps<need});}catch(e){lastE=e.message;}}
+        const {up,down}=onRoute(c,go.at(-1)[2]),build=n=>{const o=[...pre,...go];for(let k=0;k<n;k++)o.push(...up,...down);o.push(...back);return o;};
+        let coords=build(reps);
+        // le D+ réel du tracé complet peut être un peu sous l'estimation : on ajoute des montées tant que la distance reste dans la marge
+        while(D&&gainOf(coords)<D&&kmOf(coords)+rk2<=T+1){reps++;coords=build(reps);}
+        cands.push({type:"B",coords,climbs:[{...c,reps}],reps,short:gainOf(coords)<D});}catch(e){lastE=e.message;}}
     // C) deux côtes répétées, seulement si une seule demanderait beaucoup de répétitions
     const bestB=cands.filter(x=>x.type==="B").sort((a,b)=>a.reps-b.reps)[0];
     if(!bestB||bestB.reps>12){const pair=[];for(let i=0;i<forB.length&&!pair.length;i++)for(let j=0;j<cl.length;j++){const o=cl[j];if(o!==forB[i]&&o.len>=60&&o.gain/o.len>0.03&&dist(o.coords[0],forB[i].coords[0])>80&&dist(tp(forB[i]),bot(o))<1500){pair.push(forB[i],o);break;}}
       if(pair.length){status("Deux côtes répétées…","itStatus");
         try{const c1=await refineClimb(pair[0],"itStatus").catch(()=>pair[0]),c2=await refineClimb(pair[1],"itStatus").catch(()=>pair[1]),l1=await z3(await orsRoute([S,bot(c1)]),"itStatus"),l2=await z3(await orsRoute([bot(c1),bot(c2)]),"itStatus"),l3=await z3(await orsRoute([bot(c2),S]),"itStatus");
           const ld=gainOf(l1)+gainOf(l2)+gainOf(l3),lk=kmOf(l1)+kmOf(l2)+kmOf(l3),per=2*(c1.len+c2.len)/1000;
-          const need=Math.max(1,Math.ceil((D-ld)/(c1.gain+c2.gain))),r=Math.min(need,Math.max(1,Math.floor((T+1-lk)/per)));const coords=[...l1];
+          const need=Math.max(1,Math.ceil((D-ld)/(c1.gain+c2.gain))),fit2=Math.max(1,Math.floor((T+1-lk)/per));let r=Math.min(need,fit2);
           const a1=onRoute(c1,l1.at(-1)[2]),a2=onRoute(c2,l2.at(-1)[2]);
-          for(let k=0;k<r;k++)coords.push(...a1.up,...a1.down);coords.push(...l2);for(let k=0;k<r;k++)coords.push(...a2.up,...a2.down);coords.push(...l3);
-          cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r,short:r<need});}catch(e){lastE=e.message;}}}
+          const build=n=>{const o=[...l1];for(let k=0;k<n;k++)o.push(...a1.up,...a1.down);o.push(...l2);for(let k=0;k<n;k++)o.push(...a2.up,...a2.down);o.push(...l3);return o;};
+          let coords=build(r);while(D&&gainOf(coords)<D&&kmOf(coords)+per<=T+1){r++;coords=build(r);}
+          cands.push({type:"C",coords,climbs:[{...c1,reps:r},{...c2,reps:r}],reps:2*r,short:gainOf(coords)<D});}catch(e){lastE=e.message;}}}
     }
     if(!cands.length)throw new Error(lastE||"Aucun itinéraire calculable (openrouteservice ?). Réessaie dans un instant.");
     cands.forEach(c=>{c.km=kmOf(c.coords);c.dp=gainOf(c.coords);const ek=Math.abs(c.km-T); // ±1 km toléré, au-delà très pénalisé ; le D+ compte le plus
