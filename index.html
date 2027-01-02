@@ -315,10 +315,16 @@ function cumUp(cs){let g=0,ref=null;for(const c of cs){const z=c[2];if(z==null)c
 function deDip(cs){ // creux courts (passage sous/sur un pont) : on lisse entre les deux bords
   const z=cs.map(c=>c[2]),n=cs.length;const d=[0];for(let i=1;i<n;i++)d.push(d[i-1]+dist(cs[i-1],cs[i]));
   for(let i=0;i<n-2;i++){if(z[i]==null)continue;for(let j=i+2;j<n&&d[j]-d[i]<=70;j++){if(z[j]==null||Math.abs(z[j]-z[i])>2)continue;
+      if(dist(cs[i],cs[j])<0.6*(d[j]-d[i]))continue; // demi-tour (bas d'une côte répétée) : vrai creux, on ne lisse pas
       let mn=Infinity;for(let k=i+1;k<j;k++)if(z[k]!=null)mn=Math.min(mn,z[k]);
       if(mn<Math.min(z[i],z[j])-4){for(let k=i+1;k<j;k++)z[k]=z[i]+(z[j]-z[i])*(d[k]-d[i])/((d[j]-d[i])||1);i=j-1;break;}}}
   return cs.map((c,i)=>[c[0],c[1],z[i]]);}
-function gainOf(cs0){const cs=deDip(cs0);let g=0,ref=cs[0]?.[2]??0;for(const c of cs){const z=c[2];if(z==null)continue;if(z>ref+2){g+=z-ref;ref=z;}else if(z<ref-2)ref=z;}return Math.round(g);}
+function gainOf(cs0){ // D+ avec hystérésis de 2 m sur les sommets ET les creux (chaque bas et chaque haut réel sont comptés)
+  const zs=deDip(cs0).map(c=>c[2]).filter(z=>z!=null);if(zs.length<2)return 0;const th=2,ext=[zs[0]];let dir=0,cand=zs[0];
+  for(const z of zs){if(dir===0){if(z-ext[0]>th){dir=1;cand=z;}else if(ext[0]-z>th){dir=-1;cand=z;}}
+    else if(dir>0){if(z>=cand)cand=z;else if(cand-z>th){ext.push(cand);dir=-1;cand=z;}}
+    else{if(z<=cand)cand=z;else if(z-cand>th){ext.push(cand);dir=1;cand=z;}}}
+  ext.push(cand);let g=0;for(let k=1;k<ext.length;k++)if(ext[k]>ext[k-1])g+=ext[k]-ext[k-1];return Math.round(g);}
 
 /* ---------- recherche des côtes dans la zone visible ---------- */
 let SPOTS=[],SEL=null;
