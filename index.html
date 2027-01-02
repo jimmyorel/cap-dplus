@@ -764,12 +764,15 @@ $("itGo").onclick=async()=>{
     // B) une seule côte répétée
     // les côtes qui donnent le plus de D+ par km de répétition (raides), pas trop loin
     // D+ par km de répétition, avec un bonus pour les montées longues (moins de répétitions), si pas trop faibles (<5 %) ni trop longues
-    const dens=c=>{const g=c.gain/c.len,rk=2*c.len/1000;if(g<0.05||rk>T*0.35)return 0.0001*g;
+    const dens=c=>{const g=c.gain/c.len,rk=2*c.len/1000;if(g<0.06||rk>T*0.35)return 0.0001*g;
       return g*Math.pow(Math.min(c.gain,70)/70,0.45)*(c.fav?1.15:1)*(TR?(c.trail?1.1:0.9):1)/(1+dist(S,c.coords[0])/4000);};
     const uniq=a=>a.filter((c,i)=>a.findIndex(o=>dist(o.coords[0],c.coords[0])<80&&dist(tp(o),tp(c))<80)===i);
     const near=cl.filter(c=>c.len>=60&&dist(S,c.coords[0])<=Math.max(2500,T*250));
-    let forB=uniq([...[...near].sort((a,b)=>dens(b)-dens(a)).slice(0,4),...[...near].sort((a,b)=>b.gain-a.gain).slice(0,4)]);
-    if(REP){status("Vérification des côtes (IGN)…","itStatus");{const r=[];for(const c of forB)r.push(await refineClimb(c,"itStatus").catch(()=>c));forB=r;}forB=forB.filter(c=>c.gain>=6);const big=[...forB].sort((a,b)=>b.gain-a.gain);forB=uniq([...[...forB].sort((a,b)=>dens(b)-dens(a)).slice(0,2),...big.slice(0,3)]).slice(0,5);}
+    const raw=c=>c.gain/c.len/(1+dist(S,c.coords[0])/4000); // D+ par km de répétition, sans bonus
+    let forB=uniq([...[...near].sort((a,b)=>raw(b)-raw(a)).slice(0,3),...[...near].sort((a,b)=>dens(b)-dens(a)).slice(0,3),...[...near].sort((a,b)=>b.gain-a.gain).slice(0,3)]);
+    if(REP){status("Vérification des côtes (IGN)…","itStatus");{const r=[];for(const c of forB)r.push(await refineClimb(c,"itStatus").catch(()=>c));forB=r;}forB=forB.filter(c=>c.gain>=6);
+      // on construit chaque option et c'est le D+ réellement obtenu sur la distance qui décide (voir le classement plus bas)
+      forB=uniq([...[...forB].sort((a,b)=>raw(b)-raw(a)).slice(0,2),...[...forB].sort((a,b)=>dens(b)-dens(a)).slice(0,2),...[...forB].sort((a,b)=>b.gain-a.gain).slice(0,2)]).slice(0,6);}
     for(const c of forB){status("Côte répétée…","itStatus");
       try{const go=await z3(await orsRoute([S,bot(c)]),"itStatus"),back=[...go].reverse();
         const lk=kmOf(go)*2,ld=gainOf(go)+gainOf(back),rk2=2*c.len/1000;
